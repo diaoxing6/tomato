@@ -11,6 +11,8 @@ case "${1:-release}" in
     test)
         "${compiler[@]}" Sources/TimerEngine.swift Tests/TimerEngineTests.swift -o build/TimerEngineTests
         build/TimerEngineTests
+        "${compiler[@]}" Sources/TimerEngine.swift Sources/TimerStore.swift Tests/TimerStoreTests.swift -o build/TimerStoreTests
+        build/TimerStoreTests
         exit 0 ;;
     integration)
         name=TomatoChecks
@@ -31,7 +33,7 @@ if [[ "$name" == TomatoChecks ]]; then
 fi
 plutil -lint "$contents/Info.plist"
 cp Assets/AppIcon.icns "$contents/Resources/"
-cp Web/index.html Web/styles.css Web/app.js "$contents/Resources/Web/"
+cp Web/index.html Web/styles.css Web/app.js Web/review.css Web/review.js "$contents/Resources/Web/"
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 printf '%s\n' "$app"

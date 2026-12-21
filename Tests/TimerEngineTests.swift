@@ -13,7 +13,12 @@ enum TimerEngineTests {
         try testQuitAndRecovery()
         try testOvernightWake()
         try testCycle()
-        print("TimerEngine: 6 test groups passed")
+        try testUpgrade()
+        try testLockedTaskAndCrossDayPause()
+        testReviewEntries()
+        try testNotes()
+        try testCorruptState()
+        print("TimerEngine: 11 test groups passed")
     }
 
     static func testDelayedTicksAndPausing() {
@@ -142,6 +147,149 @@ enum TimerEngineTests {
             precondition(engine.snapshot(now: now).totalFocusMinutes == state.completedSessions * 25)
             let data = try JSONEncoder().encode(engine)
             engine = try JSONDecoder().decode(TimerEngine.self, from: data)
+        }
+    }
+
+    static func testUpgrade() throws {
+        let oldPaused = """
+        {"mode":"focus","durationSec":1500,"pausedSeconds":490.625,"cycleCount":3,
+         "history":{"2026-12-09":{"minutes":25,"sessions":1},"2026-12-10":{"minutes":65,"sessions":3}}}
+        """
+        var engine = try JSONDecoder().decode(TimerEngine.self, from: Data(oldPaused.utf8))
+        precondition(engine.snapshot(now: noon).remainingSec == 491)
+        precondition(engine.review(now: noon).days["2026-12-09"]?.entries.isEmpty == true)
+        engine.perform("toggle", value: nil, now: noon, taskID: "t1", taskTitle: "新任务")
+        precondition(engine.nextTickInterval(now: noon) == 0.625)
+        precondition(engine.currentFocusTitle() == nil)
+        let end = noon.addingTimeInterval(490.625)
+        precondition(engine.tick(now: end) != nil)
+        precondition(engine.snapshot(now: end).mode == "long")
+        let oldDay = engine.review(now: end).days["2026-12-10"]!
+        precondition(oldDay.sessions == 4 && oldDay.minutes == 90 && oldDay.entries.isEmpty)
+
+        let start = noon.addingTimeInterval(600)
+        engine.perform("select", value: "focus", now: start)
+        engine.perform("adjust", value: 5, now: start)
+        engine.perform("toggle", value: nil, now: start, taskID: "t1", taskTitle: "新任务")
+        precondition(engine.tick(now: start.addingTimeInterval(1800)) != nil)
+        let restored = try JSONDecoder().decode(TimerEngine.self, from: JSONEncoder().encode(engine))
+        let summary = restored.review(now: start)
+        let day = summary.days["2026-12-10"]!
+        precondition(day.sessions == 5 && day.minutes == 120 && day.note == "")
+        precondition(day.entries == [.init(taskID: "t1", title: "新任务", start: "2026-12-10 12:10",
+                                           end: "2026-12-10 12:40", minutes: 30)])
+        precondition(summary.days["2026-12-09"]?.minutes == 25)
+
+        let oldRunning = """
+        {"mode":"focus","durationSec":1500,"pausedSeconds":1500,"cycleCount":0,
+         "history":{},"deadline":\(end.timeIntervalSinceReferenceDate)}
+        """
+        var running = try JSONDecoder().decode(TimerEngine.self, from: Data(oldRunning.utf8))
+        precondition(running.snapshot(now: noon).isRunning)
+        precondition(running.snapshot(now: noon).remainingSec == 491)
+        precondition(running.tick(now: end) != nil)
+        let finished = running.review(now: end).days["2026-12-10"]!
+        precondition(finished.entries.isEmpty && finished.minutes == 25 && finished.sessions == 1)
+    }
+
+    static func testLockedTaskAndCrossDayPause() throws {
+        let start = noon.addingTimeInterval(11 * 3600 + 40 * 60)
+        var engine = TimerEngine()
+        engine.perform("toggle", value: nil, now: start, taskID: "alpha", taskTitle: "读书")
+        precondition(engine.currentFocusTitle() == "读书")
+        engine.perform("toggle", value: nil, now: start.addingTimeInterval(200.125))
+        engine.perform("toggle", value: nil, now: start.addingTimeInterval(300.125),
+                       taskID: "beta", taskTitle: "写作")
+        engine.pauseForQuit(now: start.addingTimeInterval(700.25))
+        let data = try JSONEncoder().encode(engine)
+        var restored = try JSONDecoder().decode(TimerEngine.self, from: data)
+        precondition(restored.currentFocusTitle() == "读书")
+        let resume = start.addingTimeInterval(3000.25)
+        restored.perform("toggle", value: nil, now: resume, taskID: "alpha", taskTitle: "已改名")
+        precondition(restored.nextTickInterval(now: resume) == 0.75)
+        precondition(restored.review(now: resume).days.isEmpty)
+        let wake = start.addingTimeInterval(2 * 86400)
+        precondition(restored.tick(now: wake) != nil)
+        precondition(restored.currentFocusTitle() == nil)
+        let payload = restored.review(now: wake)
+        precondition(payload.today == "2026-12-12" && payload.days.count == 1)
+        let day = payload.days["2026-12-11"]!
+        precondition(day.minutes == 25 && day.sessions == 1)
+        precondition(day.entries == [.init(taskID: "alpha", title: "读书", start: "2026-12-10 23:40",
+                                           end: "2026-12-11 00:45", minutes: 25)])
+        precondition(restored.tick(now: wake) == nil && restored.review(now: wake) == payload)
+    }
+
+    static func testReviewEntries() {
+        var engine = TimerEngine()
+        for action in ["reset", "skip", "select", "adjust"] {
+            engine.perform("select", value: "focus", now: noon)
+            engine.perform("toggle", value: nil, now: noon, taskID: "id", taskTitle: "临时任务")
+            if action == "adjust" { engine.perform("toggle", value: nil, now: noon) }
+            engine.perform(action, value: action == "select" ? "long" : 5, now: noon)
+            precondition(engine.currentFocusTitle() == nil)
+        }
+        engine.perform("select", value: "short", now: noon)
+        engine.perform("toggle", value: nil, now: noon, taskID: "id", taskTitle: "休息时选择的任务")
+        precondition(engine.currentFocusTitle() == nil)
+        let start = noon.addingTimeInterval(300)
+        precondition(engine.tick(now: start) != nil && engine.review(now: start).days.isEmpty)
+        engine.perform("toggle", value: nil, now: start)
+        precondition(engine.currentFocusTitle() == "未指定任务")
+        let next = start.addingTimeInterval(1500)
+        precondition(engine.tick(now: next) != nil)
+        engine.perform("skip", value: nil, now: next)
+        engine.perform("toggle", value: nil, now: next, taskID: "t1", taskTitle: "阅读")
+        let end = next.addingTimeInterval(1500)
+        precondition(engine.tick(now: end) != nil)
+        let day = engine.review(now: end).days["2026-12-10"]!
+        precondition(day.sessions == 2 && day.minutes == 50)
+        precondition(day.entries == [
+            .init(taskID: "", title: "未指定任务", start: "2026-12-10 12:05", end: "2026-12-10 12:30", minutes: 25),
+            .init(taskID: "t1", title: "阅读", start: "2026-12-10 12:30", end: "2026-12-10 12:55", minutes: 25)
+        ])
+    }
+
+    static func testNotes() throws {
+        var engine = TimerEngine()
+        let today = "2026-12-10"
+        for invalid in ["", "2026-12-11", "2025-02-29", "2026-00-01", "2026-9-1", "0000-01-01", "2026-09-31"] {
+            precondition(!engine.setNote(day: invalid, text: "日期有误", now: noon))
+        }
+        precondition(engine.review(now: noon).days.isEmpty)
+        let long = String(repeating: "🍅", count: 500)
+        precondition(engine.setNote(day: "2024-02-29", text: long, now: noon))
+        precondition(!engine.setNote(day: "2024-02-29", text: long + "1", now: noon))
+        precondition(engine.review(now: noon).days["2024-02-29"]?.note == long)
+        precondition(engine.setNote(day: "2024-02-29", text: "", now: noon))
+        precondition(engine.review(now: noon).days.isEmpty)
+        engine.perform("toggle", value: nil, now: noon)
+        let text = "整理笔记。\n明天继续。"
+        precondition(engine.setNote(day: today, text: text, now: noon))
+        let end = noon.addingTimeInterval(1500)
+        precondition(engine.tick(now: end) != nil)
+        var restored = try JSONDecoder().decode(TimerEngine.self, from: JSONEncoder().encode(engine))
+        let summary = restored.review(now: end)
+        precondition(summary.days[today]?.note == text)
+        let decoded = try JSONDecoder().decode(ReviewPayload.self, from: JSONEncoder().encode(summary))
+        precondition(decoded == summary)
+        precondition(restored.setNote(day: today, text: "", now: end))
+        let cleared = restored.review(now: end).days[today]!
+        precondition(cleared.note.isEmpty && cleared.entries.count == 1 && cleared.minutes == 25)
+    }
+
+    static func testCorruptState() throws {
+        let original = try JSONSerialization.jsonObject(with: JSONEncoder().encode(TimerEngine())) as! [String: Any]
+        let invalid: [(String, Any)] = [
+            ("durationSec", -1), ("pausedSeconds", 1e40), ("pausedSeconds", -2),
+            ("cycleCount", Int.max), ("deadline", -1e80),
+            ("history", ["2026-12-10": ["sessions": Int.max, "minutes": 25]])
+        ]
+        for (key, value) in invalid {
+            var state = original
+            state[key] = value
+            let data = try JSONSerialization.data(withJSONObject: state)
+            precondition((try? JSONDecoder().decode(TimerEngine.self, from: data)) == nil)
         }
     }
 }

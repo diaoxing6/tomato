@@ -60,19 +60,29 @@ extension AppDelegate {
                 _ = try await js("document.getElementById('toggleTimerBtn').click(); 'ok'")
                 await delay(0.22)
                 try check(bar.toggle.title == "暂停计时", "从网页开始")
+                let quiet = CommandLine.arguments.contains("--quiet")
                 let priorTime = statusTime()
-                let closeMenu = Timer(timeInterval: 1.35, repeats: false) { [weak self] _ in
-                    MainActor.assumeIsolated {
-                        guard let self else { return }
-                        if let content = self.bar.menu.item(at: 0)?.view?.window?.contentView {
-                            try? captureView(content, "menu")
+                if !quiet {
+                    let closeMenu = Timer(timeInterval: 1.35, repeats: false) { [weak self] _ in
+                        MainActor.assumeIsolated {
+                            guard let self else { return }
+                            if let content = self.bar.menu.item(at: 0)?.view?.window?.contentView {
+                                try? captureView(content, "menu")
+                            }
+                            self.bar.menu.cancelTracking()
                         }
-                        self.bar.menu.cancelTracking()
                     }
+                    RunLoop.main.add(closeMenu, forMode: .common)
+                    bar.menu.popUp(positioning: nil, at: NSPoint(x: 80, y: 30), in: web)
+                    try check(statusTime() != priorTime, "菜单展开时倒计时 " + statusTime())
                 }
-                RunLoop.main.add(closeMenu, forMode: .common)
-                bar.menu.popUp(positioning: nil, at: NSPoint(x: 80, y: 30), in: web)
-                try check(statusTime() != priorTime, "菜单展开时倒计时 " + statusTime())
+                _ = try await js("document.querySelector('#openReviewBtn').click(); 'ok'")
+                await delay(0.33)
+                let inline = try await js("document.querySelector('#reviewTimer').textContent")
+                try check(inline.contains(statusTime()), "回顾时计时正常 " + inline)
+                try await capture("running-review")
+                _ = try await js("document.querySelector('.review-back').click();'ok'")
+                await delay(0.12)
                 mainWindow.performClose(nil)
                 await delay(2.25)
                 let afterClose = statusTime()
@@ -110,6 +120,49 @@ extension AppDelegate {
                 await delay(0.22)
                 let totals = try await js("document.querySelector('#completedCount').textContent + ',' + document.querySelector('#totalMinutes').textContent")
                 try check(totals == "1,25" && statusTime() == "05:00", "到时统计、切换并停止 " + totals)
+                let stored = try testArchive()
+                let day = stored.today
+                try check(stored.days[day]?.entries.first?.taskID == "t1", "记录前端传入的任务")
+                try menuClick("每日回顾")
+                await delay(0.3)
+                try await capture("native-review")
+                let showing = try await js("document.querySelector('.review-records').textContent")
+                try check(showing.contains("整理今天的核心待办事项") && showing.contains("25 分钟"), "今日任务汇总")
+                let dates = try await js("String(document.querySelectorAll('.review-week [data-day]').length)")
+                try check(dates == "7", "近七日")
+                let verifyNote = try await js("""
+                    document.querySelector('#reviewNote').value='复盘：今天测试一下 <b>字面值</b>';
+                    document.querySelector('#reviewNote').dispatchEvent(new Event('input'));
+                    document.querySelector('.review-week').children[5].click();
+                    document.querySelector('#reviewNote').value
+                    """)
+                try check(verifyNote.isEmpty, "日期间笔记互不串用")
+                await delay(0.42)
+                let updated = try testArchive()
+                try check(updated.days[day]?.note == "复盘：今天测试一下 <b>字面值</b>", "复盘自动保存到独立文件")
+                try reloadTestArchive()
+                let restoredNote = try await js("document.querySelector('.review-today').click();document.querySelector('#reviewNote').value")
+                try check(restoredNote == updated.days[day]?.note, "今天按钮和磁盘读取")
+                let rows = try await js("""
+                    document.querySelector('[data-review-mode=time]').click();
+                    document.querySelector('.review-time')?.textContent || ''
+                    """)
+                try check(rows.contains("–"), "时间明细 " + rows)
+                let dateAfterPrev = try await js("""
+                    document.querySelector('.review-prev-month').click();
+                    document.querySelector('.review-calendar button').click();
+                    document.querySelector('.review-calendar button[aria-pressed=true]').dataset.day
+                    """)
+                try check(dateAfterPrev < day && dateAfterPrev.hasSuffix("-01"), "翻月和选日 " + dateAfterPrev)
+                _ = try await js("document.querySelector('.review-today').click(); 'ok'")
+                simulateEnd()
+                await delay(0.25)
+                let completionCheck = try await js("document.querySelector('#reviewNote').value+'|'+document.querySelector('.review-stats').textContent")
+                try check(completionCheck.hasPrefix("复盘：今天测试一下 <b>字面值</b>|2 个番茄"), "计时结束时回顾页更新并保留复盘")
+                try menuClick("打开主窗口")
+                await delay(0.25)
+                let returned = try await js("String(document.querySelector('#reviewPage').hidden)")
+                try check(returned == "true", "从菜单切回计时器")
                 let task = try await js("""
                     document.querySelector('#taskInput').value='测试 <abc> 任务';
                     document.querySelector('#taskForm').requestSubmit();
@@ -119,6 +172,52 @@ extension AppDelegate {
                 try check(task == "测试 <abc> 任务1 / 3 完成", "添加和勾选 " + task)
                 let task2 = try await js("document.querySelector('.task .delete').click();document.querySelector('#taskSummary').textContent")
                 try check(task2 == "0 / 2 完成", "删除任务")
+                _ = try await js("document.querySelector('#todayStats').click();'ok'")
+                await delay(0.15)
+                let opened = try await js("String(!document.querySelector('#reviewPage').hidden)")
+                try check(opened == "true", "底部统计入口")
+                let example = """
+                    const fixture = {today:'2024-03-01',days:{
+                    '2024-02-26':{sessions:3,minutes:75,note:'',entries:[]},
+                    '2024-02-27':{sessions:5,minutes:125,note:'',entries:[]},
+                    '2024-02-28':{sessions:3,minutes:75,note:'',entries:[]},
+                    '2024-02-29':{sessions:2,minutes:50,note:'闰日',entries:[]},
+                    '2024-03-01':{sessions:6,minutes:150,note:'明天上午先完成方案，再整理阅读笔记。',entries:
+                    [['a','撰写项目方案','09:00','09:25'],['a','撰写项目方案','09:30','09:55'],
+                     ['a','撰写项目方案','10:00','10:25'],['b','阅读与摘记','10:30','10:55'],
+                     ['b','阅读与摘记','13:20','13:45'],['c','整理本周计划','14:00','14:25']]
+                    .map(([taskID,title,start,end])=>({taskID,title,minutes:25,start:'2024-03-01 '+start,end:'2024-03-01 '+end}))}}};
+                    window.renderReview(fixture, true);
+                    document.getElementById('toast').hidden=true;
+                    String(document.querySelectorAll('.review-row').length)
+                    """
+                let grouped = try await js(example)
+                try check(grouped == "3", "6 轮按任务聚合为 3 行")
+                await delay(0.28)
+                try await capture("task-breakdown")
+                let timeRows = try await js("document.querySelector('[data-review-mode=time]').click();String(document.querySelectorAll('.review-row').length)")
+                try check(timeRows == "6", "按时间展开 6 轮")
+                try await capture("timeline")
+                let future = try await js("String(document.querySelectorAll('.review-calendar button:disabled').length)")
+                try check(future == "30", "禁止选择将来日期")
+                let leap = try await js("""
+                    document.querySelector('.review-prev-month').click();
+                    document.querySelector('.review-calendar button:last-child').click();
+                    document.querySelector('#reviewNote').value+'|'+document.querySelector('.review-records').textContent
+                    """)
+                try check(leap.hasPrefix("闰日|仅有当日汇总"), "闰月及旧版数据不补造明细")
+                try await capture("legacy")
+                let mixed = try await js("""
+                    fixture.days[fixture.today].entries.pop();
+                    fixture.days[fixture.today].entries[0].title='<img src=x onerror=alert(1)>';
+                    fixture.days[fixture.today].entries[0].taskID='unique';
+                    fixture.days[fixture.today].entries[1].title='长任务'.repeat(20);
+                    fixture.days[fixture.today].entries[1].taskID='long';
+                    window.renderReview(fixture,true);
+                    document.querySelector('.review-legacy').textContent+'|'+String(!document.querySelector('.review-records img'))
+                    """)
+                try check(mixed.contains("25 分钟|true"), "新旧混合统计和任务文本转义")
+                _ = try await js("document.querySelector('.review-back').click();'ok'")
                 let theme = try await js("document.querySelector('[data-theme-btn=dawn]').click();JSON.parse(localStorage.getItem('focus_space_state_v1')).theme")
                 try check(theme == "dawn", "主题保存")
                 // Verify the mixer graph while routing its output into a silent gain node.
@@ -141,13 +240,23 @@ extension AppDelegate {
                     document.querySelector('#taskList').clientHeight,document.querySelector('#taskList').scrollHeight].join(',')
                     """)
                 record("布局 " + fit)
-                showPreferences()
-                await delay(0.45)
-                if let prefs = NSApp.windows.first(where: { $0.title == "设置" }) {
-                    try captureView(prefs.contentView!, "settings")
-                    try check(prefs.contentView!.subviews.filter { $0 is NSSwitch }.count == 3, "设置开关")
-                    prefs.close()
-                } else { try check(false, "设置窗口") }
+                _ = try await js("document.querySelector('#openReviewBtn').click();'ok'")
+                await delay(0.25)
+                let noHorizontalScroll = try await js("""
+                    window.renderReview(fixture,true);
+                    [innerWidth,innerHeight,document.body.scrollWidth,document.body.scrollHeight].join(',')
+                    """)
+                try check(noHorizontalScroll.hasPrefix("760,565,760,"), "小窗口尺寸 " + noHorizontalScroll)
+                try await capture("review-small")
+                if !quiet {
+                    showPreferences()
+                    await delay(0.45)
+                    if let prefs = NSApp.windows.first(where: { $0.title == "设置" }) {
+                        try captureView(prefs.contentView!, "settings")
+                        try check(prefs.contentView!.subviews.filter { $0 is NSSwitch }.count == 3, "设置开关")
+                        prefs.close()
+                    } else { try check(false, "设置窗口") }
+                }
                 record("ALL PASSED")
             } catch { record("ERROR \(error)") }
         }

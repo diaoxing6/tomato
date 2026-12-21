@@ -110,6 +110,7 @@ button {
 }
 button:active:not(:disabled) { transform: scale(.965); }
 button:disabled { opacity: .46; cursor: default; }
+.changing-theme button { transition: none; }
 button:focus-visible, input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -174,6 +175,12 @@ h1 { font-size: 20px; font-weight: 650; line-height: 1.2; letter-spacing: .035em
   font-size: 12px;
 }
 .themes svg { width: 15px; height: 15px; }
+.header-buttons { display: flex; align-items: center; gap: clamp(10px, 1.6vw, 18px); }
+#openReviewBtn { border-radius: 30px; height: 39px; font-size: 13px; padding-inline: 14px; }
+#openReviewBtn svg { color: var(--accent); }
+#todayStats:hover { color: var(--accent); }
+.frame[hidden], #reviewPage[hidden], #reviewTimer[hidden] { display: none !important; }
+#toast { z-index: 30; }
 .themes button:hover, .modes button:hover { background: var(--surface); color: var(--text); }
 .themes button[aria-pressed="true"] { background: var(--action); color: var(--ink); font-weight: 650; }
 main {

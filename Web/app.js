@@ -32,6 +32,51 @@
   }
   window.showToast = showToast;
 
+  // The timer stays mounted while browsing history, so the sound mixer and drafts survive.
+  const reviewPage = byId('reviewPage');
+  const frame = document.querySelector('.frame');
+  let focusTitle = null;
+  let currentStatus = '';
+  function updateMiniTimer() {
+    const label = byId('reviewTimer');
+    if (label) {
+      label.hidden = !currentStatus;
+      label.textContent = currentStatus;
+    }
+  }
+  function requestReview() { send('review'); }
+  byId('openReviewBtn').addEventListener('click', requestReview);
+  byId('todayStats').addEventListener('click', requestReview);
+  window.saveReviewNote = (day, text) => send('note', { day, text });
+  window.receiveReview = (payload, resetDate) => {
+    const opening = reviewPage.hidden;
+    frame.hidden = true;
+    reviewPage.hidden = false;
+    document.body.classList.add('review-open');
+    if (opening) byId('toast').hidden = true;
+    window.renderReview(payload, resetDate);
+    updateMiniTimer();
+    if (opening) {
+      window.scrollTo(0, 0);
+      reviewPage.querySelector('.review-back')?.focus({preventScroll: true});
+    }
+  };
+  window.closeReview = () => {
+    if (reviewPage.hidden) return;
+    reviewPage.hidden = true;
+    frame.hidden = false;
+    document.body.classList.remove('review-open');
+    window.scrollTo(0, 0);
+    send('reviewClosed');
+    byId('openReviewBtn').focus({preventScroll: true});
+  };
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.isComposing && !reviewPage.hidden) {
+      event.preventDefault();
+      window.closeReview();
+    }
+  });
+
   function loadPreferences() {
     try {
       const saved = JSON.parse(localStorage.getItem(storageKey));
@@ -61,11 +106,15 @@
 
   function applyTheme(name) {
     state.theme = name;
+    document.body.classList.add('changing-theme');
     document.body.dataset.theme = name;
     for (const btn of themes) {
       btn.setAttribute('aria-pressed', String(btn.dataset.themeBtn === name));
     }
     send('theme', name);
+    // Commit text, icons and backgrounds together even if WebKit suspends animations.
+    void document.body.offsetWidth;
+    document.body.classList.remove('changing-theme');
   }
 
   const pad = n => String(n).padStart(2, '0');
@@ -94,6 +143,13 @@
     const paused = !s.isRunning && remaining < s.durationSec;
     const phase = s.mode === 'focus' ? '专注' : '休息';
     byId('timerDisplay').textContent = pad(Math.floor(remaining / 60)) + ':' + pad(remaining % 60);
+    currentStatus = s.isRunning || paused
+      ? (paused ? '已暂停' : phase) + ' ' + byId('timerDisplay').textContent : '';
+    updateMiniTimer();
+    if (focusTitle !== (s.focusTitle ?? null)) {
+      focusTitle = s.focusTitle ?? null;
+      renderTarget();
+    }
     byId('progressRing').setAttribute('stroke-dashoffset', String(circumference * (1 - ratio)));
     byId('toggleIcon').setAttribute('href', s.isRunning ? '#pause' : '#play');
     byId('toggleLabel').textContent = s.isRunning ? '暂停计时' : (paused ? '继续' : '开始') + phase;
@@ -232,13 +288,24 @@
     showToast('已关闭所有白噪音');
   });
 
+  function renderTarget() {
+    const active = state.tasks.find(t => t.id === state.activeTaskId);
+    const target = focusTitle ?? active?.title ?? '未选择具体任务';
+    byId('targetLabel').textContent = focusTitle === null ? '当前目标' : '本轮目标';
+    byId('activeTaskLabel').textContent = target;
+    byId('activeTaskLabel').title = target;
+  }
+  let previousSelection;
   function updateTasks() {
     const done = state.tasks.filter(t => t.done).length;
     const active = state.tasks.find(t => t.id === state.activeTaskId);
-    const target = active?.title ?? '未选择具体任务';
     byId('taskSummary').textContent = done + ' / ' + state.tasks.length + ' 完成';
-    byId('activeTaskLabel').textContent = target;
-    byId('activeTaskLabel').title = target;
+    if (previousSelection !== (active?.id ?? null)) {
+      previousSelection = active?.id ?? null;
+      send('task', {id: active?.id ?? '', title: active?.title ?? ''});
+      if (focusTitle !== null) showToast('已更新下轮目标，本轮仍按开始时的任务记录');
+    }
+    renderTarget();
     const rows = byId('taskList').children;
     state.tasks.forEach((task, i) => {
       const row = rows[i];

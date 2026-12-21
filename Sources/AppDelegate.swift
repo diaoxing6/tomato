@@ -15,8 +15,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         withExtendedLifetime(delegate) { app.run() }
     }
 
-    private let engineKey = "timer-engine-v1"
     private var engine = TimerEngine()
+    private var store: TimerStore?
+    private var noteWrite: DispatchWorkItem?
+    private var selectedTask: (id: String, title: String)?
+    private var reviewing = false
+    private var reviewDirty = false
+    private var resetReviewDate = false
     private var tickTimer: Timer?
     private var activity: NSObjectProtocol?
     private var lastWebState: TimerSnapshot?
@@ -36,11 +41,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         UserDefaults.standard.register(defaults: ["finishChime": true])
         #if !INTEGRATION
         UNUserNotificationCenter.current().delegate = self
-        if let data = UserDefaults.standard.data(forKey: engineKey),
-           let restored = try? JSONDecoder().decode(TimerEngine.self, from: data) {
-            engine = restored
-        }
         #endif
+        guard loadEngine() else { NSApp.terminate(nil); return }
         setupMenus()
         bar = MenuBar(target: self)
         bar.onOpen = { [weak self] in self?.refresh() }
@@ -85,13 +87,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         sender.orderOut(nil)
         return false
     }
-    @objc private func timeChanged() { refresh(force: true) }
-    private func saveEngine() {
-        #if !INTEGRATION
-        if let data = try? JSONEncoder().encode(engine) {
-            UserDefaults.standard.set(data, forKey: engineKey)
+    @objc private func timeChanged() {
+        reviewDirty = true
+        refresh(force: true)
+    }
+    private func loadEngine() -> Bool {
+        do {
+            #if INTEGRATION
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            #else
+            let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                   appropriateFor: nil, create: true)
+            let directory = base.appendingPathComponent("local.shiguang.tomato", isDirectory: true)
+            #endif
+            let storage = TimerStore(directory: directory, defaults: .standard)
+            engine = try storage.load()
+            store = storage
+            return true
+        } catch {
+            // An unreadable archive must never be replaced by an empty timer on quit.
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "无法读取专注记录"
+            alert.informativeText = "原始记录已保留。请检查应用的数据文件和访问权限。\n" + error.localizedDescription
+            alert.addButton(withTitle: "退出")
+            alert.runModal()
+            return false
         }
-        #endif
+    }
+    private func saveEngine() {
+        noteWrite?.cancel()
+        noteWrite = nil
+        do {
+            try store?.save(engine)
+        } catch {
+            NSLog("数据保存失败 %@", error.localizedDescription)
+            sendError("记录未能保存到磁盘，请检查可用空间和文件权限")
+        }
+    }
+    private func saveNote(_ value: Any?) {
+        guard let form = value as? [String: String], let day = form["day"], let text = form["text"],
+              engine.setNote(day: day, text: text, now: Date()) else {
+            sendError("复盘未保存，请检查日期和字数")
+            return
+        }
+        // Batch keystrokes, including IME edits. Closing the page or quitting flushes pending changes.
+        noteWrite?.cancel()
+        let job = DispatchWorkItem { [weak self] in self?.saveEngine() }
+        noteWrite = job
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: job)
+    }
+    private func sendError(_ message: String) {
+        guard webReady else { return }
+        web.callAsyncJavaScript("window.showToast(message)", arguments: ["message": message],
+                               in: nil, in: .page, completionHandler: nil)
     }
 
     private func setupWindow() {
@@ -134,6 +183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
     private func loadPage() {
         webReady = false
+        reviewDirty = true
         web.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { loadPage() }
@@ -151,6 +201,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             refresh(force: true)
         case "theme":
             if let theme = payload["value"] as? String { setTheme(theme) }
+        case "task":
+            if let value = payload["value"] as? [String: String],
+               let id = value["id"], let title = value["title"], !id.isEmpty, !title.isEmpty {
+                selectedTask = (String(id.prefix(128)), String(title.prefix(60)))
+            } else { selectedTask = nil }
+        case "review":
+            openReview()
+        case "reviewClosed":
+            reviewing = false
+            if noteWrite != nil { saveEngine() }
+        case "note":
+            saveNote(payload["value"])
         case "toggle", "reset", "skip", "select", "adjust":
             refresh(action: action, value: payload["value"])
         default: break
@@ -174,21 +236,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         var notice = completion
         if let completion {
             pendingNotice = completion
+            reviewDirty = true
             finishStage(completion)
         } else if let action {
             pendingNotice = nil
-            notice = engine.perform(action, value: value, now: now)
+            notice = engine.perform(action, value: value, now: now,
+                                    taskID: selectedTask?.id, taskTitle: selectedTask?.title)
         }
         if completion != nil || action != nil { saveEngine() }
         let s = engine.snapshot(now: now)
         setActivity(s.isRunning)
         bar.update(s)
         toggleItem.title = s.buttonTitle
-        if webReady && mainWindow.isVisible && !mainWindow.isMiniaturized && !NSApp.isHidden,
-           force || lastWebState != s || notice != nil || pendingNotice != nil {
-            publish(s, notice: notice ?? pendingNotice)
-            pendingNotice = nil
-            lastWebState = s
+        if webReady && mainWindow.isVisible && !mainWindow.isMiniaturized && !NSApp.isHidden {
+            if reviewing && reviewDirty { publishReview(now: now) }
+            if force || lastWebState != s || notice != nil || pendingNotice != nil {
+                publish(s, notice: notice ?? pendingNotice)
+                pendingNotice = nil
+                lastWebState = s
+            }
         }
         tickTimer?.invalidate()
         tickTimer = nil
@@ -205,8 +271,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         guard let encoded = try? JSONEncoder().encode(s),
               var data = try? JSONSerialization.jsonObject(with: encoded) as? [String: Any] else { return }
         data["message"] = notice
+        data["focusTitle"] = engine.currentFocusTitle()
         web.callAsyncJavaScript("window.receiveTimer(state)", arguments: ["state": data],
                                in: nil, in: .page, completionHandler: nil)
+    }
+    private func publishReview(now: Date) {
+        guard let encoded = try? JSONEncoder().encode(engine.review(now: now)),
+              let payload = try? JSONSerialization.jsonObject(with: encoded) else { return }
+        web.callAsyncJavaScript("window.receiveReview(payload, resetDate)",
+                               arguments: ["payload": payload, "resetDate": resetReviewDate],
+                               in: nil, in: .page) { [weak self] result in
+            if case .failure(let error) = result {
+                NSLog("回顾加载失败 %@", error.localizedDescription)
+                self?.sendError("每日回顾加载失败，请返回计时器重试")
+            }
+        }
+        reviewDirty = false
+        resetReviewDate = false
     }
     private func finishStage(_ message: String) {
         #if !INTEGRATION
@@ -234,9 +315,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
     #if INTEGRATION
     func simulateEnd() {
-        engine = TimerEngine()
-        engine.perform("toggle", value: nil, now: Date().addingTimeInterval(-1501))
+        engine.perform("select", value: "focus", now: Date().addingTimeInterval(-1502))
+        engine.perform("toggle", value: nil, now: Date().addingTimeInterval(-1501),
+                       taskID: selectedTask?.id, taskTitle: selectedTask?.title)
         refresh()
+    }
+    func reloadTestArchive() throws {
+        if let store { engine = try store.load() }
+        reviewDirty = true
+        refresh(force: true)
+    }
+    func testArchive() throws -> ReviewPayload {
+        try store!.load().review(now: Date())
     }
     #endif
 }
@@ -249,10 +339,30 @@ extension AppDelegate {
     }
     @objc func showMainWindow() {
         guard let mainWindow else { return }
+        #if INTEGRATION
+        if CommandLine.arguments.contains("--quiet") {
+            if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+            mainWindow.orderBack(nil)
+            refresh(force: true)
+            return
+        }
+        #endif
         activateApp()
         if mainWindow.isMiniaturized { mainWindow.deminiaturize(nil) }
         mainWindow.makeKeyAndOrderFront(nil)
         refresh(force: true)
+    }
+    @objc func showTimer() {
+        reviewing = false
+        if noteWrite != nil { saveEngine() }
+        showMainWindow()
+        if webReady { web.evaluateJavaScript("window.closeReview()") }
+    }
+    @objc func openReview() {
+        resetReviewDate = !reviewing
+        reviewing = true
+        reviewDirty = true
+        showMainWindow()
     }
     @objc func showPreferences() { activateApp(); preferences.show() }
     @objc func toggleTimer() { refresh(action: "toggle") }
@@ -313,7 +423,8 @@ extension AppDelegate {
 
         let window = NSMenu(title: "窗口")
         group(window)
-        entry(window, "打开主窗口", #selector(showMainWindow), "1", target: self)
+        entry(window, "打开主窗口", #selector(showTimer), "1", target: self)
+        entry(window, "每日回顾", #selector(openReview), "2", target: self)
         entry(window, "最小化", #selector(NSWindow.performMiniaturize(_:)), "m")
         entry(window, "关闭窗口", #selector(NSWindow.performClose(_:)), "w")
         NSApp.mainMenu = root
