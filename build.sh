@@ -13,6 +13,8 @@ case "${1:-release}" in
         build/TimerEngineTests
         "${compiler[@]}" Sources/TimerEngine.swift Sources/TimerStore.swift Tests/TimerStoreTests.swift -o build/TimerStoreTests
         build/TimerStoreTests
+        "${compiler[@]}" Sources/OrbLayout.swift Tests/OrbLayoutTests.swift -o build/OrbLayoutTests
+        build/OrbLayoutTests
         exit 0 ;;
     integration)
         name=TomatoChecks

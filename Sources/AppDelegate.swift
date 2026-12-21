@@ -26,7 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var activity: NSObjectProtocol?
     private var lastWebState: TimerSnapshot?
     private var pendingNotice: String?
-    private let preferences = Preferences()
+    let preferences = Preferences()
     private var webReady = false
     private var launchComplete = false
     private let timerMenu = NSMenu(title: "计时")
@@ -36,9 +36,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private(set) var mainWindow: NSWindow!
     private(set) var web: WKWebView!
     private(set) var bar: MenuBar!
+    private(set) var orb: FloatingOrb!
+    private var explicitOrb = false
+    private var mainScreen: NSScreen?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        UserDefaults.standard.register(defaults: ["finishChime": true])
+        UserDefaults.standard.register(defaults: ["finishChime": true, "orbEnabled": true, "orbSize": 120])
+        #if INTEGRATION
+        for key in ["orbEnabled", "orbSize", "orbPosition-v1"] { UserDefaults.standard.removeObject(forKey: key) }
+        #endif
         #if !INTEGRATION
         UNUserNotificationCenter.current().delegate = self
         #endif
@@ -47,8 +53,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         bar = MenuBar(target: self)
         bar.onOpen = { [weak self] in self?.refresh() }
         setupWindow()
+        mainScreen = mainWindow.screen
+        orb = FloatingOrb { [weak self] in
+            guard let self else { return }
+            self.showTimer()
+            #if !INTEGRATION
+            self.mainWindow.orderFrontRegardless()
+            #endif
+        }
+        preferences.onOrbChange = { [weak self] reset in
+            guard let self else { return }
+            self.orb.reposition(reset: reset)
+            self.syncOrb(self.engine.snapshot(now: Date()))
+        }
         launchComplete = true
         let local = NotificationCenter.default
+        local.addObserver(self, selector: #selector(screensChanged),
+                          name: NSApplication.didChangeScreenParametersNotification, object: nil)
         for name: Notification.Name in [.NSCalendarDayChanged, .NSSystemTimeZoneDidChange, .NSSystemClockDidChange] {
             local.addObserver(self, selector: #selector(timeChanged), name: name, object: nil)
         }
@@ -61,6 +82,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        launchComplete = false
+        orb?.dismiss()
         tickTimer?.invalidate()
         setActivity(false)
         engine.pauseForQuit(now: Date())
@@ -79,13 +102,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     func applicationDidUnhide(_ notification: Notification) {
         if launchComplete { refresh(force: true) }
     }
+    func applicationDidHide(_ notification: Notification) {
+        if launchComplete { refresh(force: true) }
+    }
+    func windowDidChangeScreen(_ notification: Notification) {
+        if let screen = mainWindow?.screen { mainScreen = screen }
+    }
+    @objc private func screensChanged() { orb?.reposition() }
+    func windowDidMiniaturize(_ notification: Notification) { refresh(force: true) }
     func windowDidDeminiaturize(_ notification: Notification) { refresh(force: true) }
     func windowDidBecomeKey(_ notification: Notification) {
         if launchComplete { refresh(force: true) }
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         sender.orderOut(nil)
+        refresh(force: true)
         return false
+    }
+    private func syncOrb(_ state: TimerSnapshot) {
+        guard launchComplete else { return }
+        let compact = mainWindow.isMiniaturized || NSApp.isHidden || !mainWindow.isVisible
+        if !compact { explicitOrb = false }
+        if compact && (explicitOrb || UserDefaults.standard.bool(forKey: "orbEnabled")) {
+            orb.show(state, on: mainScreen)
+        } else {
+            orb.dismiss()
+        }
+    }
+    @objc func showOrb() {
+        guard launchComplete else { return }
+        explicitOrb = true
+        if !mainWindow.isMiniaturized { mainWindow.orderOut(nil) }
+        refresh(force: true)
     }
     @objc private func timeChanged() {
         reviewDirty = true
@@ -196,6 +244,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         guard message.webView === web, message.frameInfo.isMainFrame,
               let payload = message.body as? [String: Any], let action = payload["action"] as? String else { return }
         switch action {
+        case "orb":
+            showOrb()
         case "ready":
             webReady = true
             refresh(force: true)
@@ -247,6 +297,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let s = engine.snapshot(now: now)
         setActivity(s.isRunning)
         bar.update(s)
+        syncOrb(s)
         toggleItem.title = s.buttonTitle
         if webReady && mainWindow.isVisible && !mainWindow.isMiniaturized && !NSApp.isHidden {
             if reviewing && reviewDirty { publishReview(now: now) }
@@ -339,9 +390,12 @@ extension AppDelegate {
     }
     @objc func showMainWindow() {
         guard let mainWindow else { return }
+        explicitOrb = false
+        orb?.dismiss()
         #if INTEGRATION
         if CommandLine.arguments.contains("--quiet") {
             if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+            if mainWindow.isMiniaturized { mainWindow.deminiaturize(nil) }
             mainWindow.orderBack(nil)
             refresh(force: true)
             return
@@ -425,6 +479,7 @@ extension AppDelegate {
         group(window)
         entry(window, "打开主窗口", #selector(showTimer), "1", target: self)
         entry(window, "每日回顾", #selector(openReview), "2", target: self)
+        entry(window, "切换为悬浮球", #selector(showOrb), "3", target: self)
         entry(window, "最小化", #selector(NSWindow.performMiniaturize(_:)), "m")
         entry(window, "关闭窗口", #selector(NSWindow.performClose(_:)), "w")
         NSApp.mainMenu = root

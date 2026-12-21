@@ -1,6 +1,15 @@
-# 专注拾光 1.1
+# 专注拾光 1.2
 
 适用于 Mac 的离线番茄钟，基于 Swift、AppKit 和 WebKit。打包好的应用可以直接打开，不需要另装浏览器、Node.js 或 Swift 开发工具。
+
+## 悬浮球
+
+主窗口最小化、按 ⌘H 隐藏或点红色按钮关闭后，悬浮球会自动出现在屏幕右侧。也可直接点主窗口上方的圆球图标或按 ⌘3 切换。菜单栏和悬浮球使用同一份剩余时间。
+
+- **看倒计时**。蓝色公文包表示专注，绿色咖啡杯表示休息。外圈表示剩余比例，暂停时会增加琥珀色暂停标记。
+- **拖动**。按住小球移到喜欢的位置，放开后记住显示器和屏幕上的相对位置。更改尺寸或断开外接屏幕时会自动调整，让小球留在可见范围内。
+- **单击**。回到主窗口的计时器，不改变当前计时状态。
+- **设置**。按 ⌘, 可选择小、标准、大三种尺寸，默认标准。也可恢复默认位置或关闭自动显示。关闭自动显示后仍能手动切换到悬浮球。
 
 ## 每日回顾
 
@@ -21,13 +30,14 @@
 - 计时期间 Mac 休眠也计入经过时间。若休眠时已到点，会在唤醒时结算一次，按原截止日期归档。按 ⌘Q 正常退出会暂停并保存当前进度。
 - 点击环境音图标可开关该声道，也可拖动滑块混合三种环境音。每次启动默认为静音。
 - 点击任务文字设为当前目标，点击方框标记完成。首次打开会有两条示例任务，可以直接删除。
-- 从菜单栏打开「设置…」可调整提示音、系统通知和登录时自动启动。默认只开提示音。通知需要允许系统授权，登录项可能需要在系统设置中确认。开启自动启动前，建议将应用放到你打算长期使用的位置。
+- 从菜单栏打开「设置…」可调整提示音、系统通知、登录时自动启动和悬浮球。提示音和自动显示悬浮球默认开启。通知需要允许系统授权，登录项可能需要在系统设置中确认。开启自动启动前，建议将应用放到你打算长期使用的位置。
 
 | 应用在前台时 | 快捷键 |
 | --- | --- |
 | 开始、暂停或继续 | ⌘ Return |
 | 打开主窗口 | ⌘ 1 |
 | 每日回顾 | ⌘ 2 |
+| 切换为悬浮球 | ⌘ 3 |
 | 重置计时 | ⇧ ⌘ R |
 | 下一阶段 | ⇧ ⌘ N |
 | 设置 | ⌘ , |
@@ -56,11 +66,12 @@ open build/专注拾光.app
 - `Sources/TimerStore.swift` 负责旧数据迁移和本地文件的原子写入。
 - `Sources/AppDelegate.swift` 管理窗口、主菜单、提醒、状态保存和 Swift 与网页的通信。
 - `Sources/MenuBar.swift` 实现顶部菜单栏按钮和下拉菜单。
+- `Sources/FloatingOrb.swift` 负责置顶面板和鼠标交互，`Sources/OrbFace.swift` 绘制表盘，`Sources/OrbLayout.swift` 处理点击与拖动判定和多屏布局。
 - `Sources/Preferences.swift` 实现设置窗口和系统权限交互。
 - `Web/index.html`、`styles.css`、`app.js` 分别负责主界面结构、主题样式、交互和白噪音。网页只在应用中接收倒计时状态。
 - `Web/review.js` 和 `review.css` 负责日期选择、月历、周趋势、按任务与时间查看以及复盘录入。
 - `Assets/AppIcon.icns` 为程序图标。需要重绘时执行 `swift Tools/MakeIcon.swift`。
-- `Tests/TimerEngineTests.swift`、`Tests/TimerStoreTests.swift` 覆盖计时、汇总、数据升级及重启恢复。界面集成测试可依次执行 `bash build.sh integration` 和 `open -g -W build/TomatoChecks.app --args --quiet`，完成后查看 `build/checks.log`。测试版使用临时存储和独立的应用标识，不更改正式版数据。
+- `Tests/TimerEngineTests.swift`、`Tests/TimerStoreTests.swift` 覆盖计时、汇总、数据升级及重启恢复。`Tests/OrbLayoutTests.swift` 覆盖多屏定位和拖动判定。界面集成测试可依次执行 `bash build.sh integration` 和 `open -g -W build/TomatoChecks.app --args --quiet`，完成后查看 `build/checks.log`。测试版使用临时存储和独立的应用标识，不更改正式版数据。
 
 ## 扩展约定
 

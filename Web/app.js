@@ -45,6 +45,7 @@
     }
   }
   function requestReview() { send('review'); }
+  byId('showOrbBtn').addEventListener('click', () => send('orb'));
   byId('openReviewBtn').addEventListener('click', requestReview);
   byId('todayStats').addEventListener('click', requestReview);
   window.saveReviewNote = (day, text) => send('note', { day, text });

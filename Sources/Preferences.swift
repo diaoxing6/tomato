@@ -4,10 +4,17 @@ import UserNotifications
 
 @MainActor
 final class Preferences: NSObject {
+    var onOrbChange: ((_ resetPosition: Bool) -> Void)?
+
     private var window: NSWindow?
     private let chime = NSSwitch()
     private let banners = NSSwitch()
     private let login = NSSwitch()
+    private let orbEnabled = NSSwitch()
+    private let orbSizes = [96, 120, 152]
+    private let orbSize = NSSegmentedControl(labels: ["小", "标准", "大"], trackingMode: .selectOne,
+                                              target: nil, action: nil)
+    private let orbSizeHint = NSTextField(labelWithString: "")
     private let bannerHint = NSTextField(labelWithString: "")
     private let loginHint = NSTextField(labelWithString: "")
     private let defaults = UserDefaults.standard
@@ -17,6 +24,13 @@ final class Preferences: NSObject {
 
     func show() {
         if window == nil { window = makeWindow() }
+        #if INTEGRATION
+        if CommandLine.arguments.contains("--quiet") {
+            window?.orderBack(nil)
+            syncIfOpen()
+            return
+        }
+        #endif
         window?.makeKeyAndOrderFront(nil)
         syncIfOpen()
     }
@@ -24,6 +38,7 @@ final class Preferences: NSObject {
     func syncIfOpen() {
         guard window?.isVisible == true else { return }
         chime.state = defaults.bool(forKey: "finishChime") ? .on : .off
+        syncOrb()
         syncLogin()
         guard banners.isEnabled else { return }
         banners.state = defaults.bool(forKey: "showBanners") ? .on : .off
@@ -41,23 +56,34 @@ final class Preferences: NSObject {
     }
 
     private func makeWindow() -> NSWindow {
-        let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 448, height: 286),
+        let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 448, height: 486),
                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
         panel.title = "设置"
         panel.isReleasedWhenClosed = false
         panel.isRestorable = false
         let view = panel.contentView!
-        let group = NSBox(frame: NSRect(x: 18, y: 66, width: 412, height: 204))
-        group.boxType = .custom
-        group.titlePosition = .noTitle
-        group.fillColor = .controlBackgroundColor
-        group.borderColor = .separatorColor
-        group.borderWidth = 0.5
-        group.cornerRadius = 12
-        view.addSubview(group)
+        func group(_ y: CGFloat, height: CGFloat) {
+            let box = NSBox(frame: NSRect(x: 18, y: y, width: 412, height: height))
+            box.boxType = .custom
+            box.titlePosition = .noTitle
+            box.fillColor = .controlBackgroundColor
+            box.borderColor = .separatorColor
+            box.borderWidth = 0.5
+            box.cornerRadius = 12
+            view.addSubview(box)
+        }
+        group(264, height: 204)
+        group(66, height: 186)
 
         func row(_ y: CGFloat, _ symbol: String, _ color: NSColor, _ title: String,
-                 _ hint: NSTextField, _ control: NSSwitch, _ action: Selector) {
+                 _ hint: NSTextField, _ control: NSControl, _ action: Selector) {
+            control.setAccessibilityLabel(title)
+            control.target = self
+            control.action = action
+            control.sizeToFit()
+            let left = 412 - control.frame.width
+            control.setFrameOrigin(NSPoint(x: left, y: y - control.frame.height / 2))
+            view.addSubview(control)
             let image = NSImageView(frame: NSRect(x: 34, y: y - 12, width: 24, height: 24))
             image.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: 16, weight: .medium))
@@ -65,27 +91,44 @@ final class Preferences: NSObject {
             view.addSubview(image)
             let label = NSTextField(labelWithString: title)
             label.font = .systemFont(ofSize: 13, weight: .medium)
-            label.frame = NSRect(x: 67, y: y, width: 302, height: 20)
+            label.frame = NSRect(x: 67, y: y, width: left - 75, height: 20)
             view.addSubview(label)
             hint.font = .systemFont(ofSize: 11.5)
             hint.textColor = .secondaryLabelColor
-            hint.frame = NSRect(x: 67, y: y - 21, width: 302, height: 19)
+            hint.frame = NSRect(x: 67, y: y - 21, width: left - 75, height: 19)
             view.addSubview(hint)
-            control.setAccessibilityLabel(title)
-            control.target = self
-            control.action = action
-            control.sizeToFit()
-            control.setFrameOrigin(NSPoint(x: 412 - control.frame.width, y: y - control.frame.height / 2))
-            view.addSubview(control)
         }
-        row(236, "speaker.wave.2.fill", .systemBlue, "结束时播放提示音",
+        row(434, "speaker.wave.2.fill", .systemBlue, "结束时播放提示音",
             NSTextField(labelWithString: "每次专注或休息结束时播放一声短音。"), chime, #selector(toggleChime))
         bannerHint.stringValue = bannerHelp
-        row(168, "bell.fill", .systemOrange, "结束时显示系统通知",
+        row(366, "bell.fill", .systemOrange, "结束时显示系统通知",
             bannerHint, banners, #selector(toggleBanners))
-        row(100, "power", .systemGreen, "登录时自动启动",
+        row(298, "power", .systemGreen, "登录时自动启动",
             loginHint, login, #selector(toggleLogin))
-        for y in [134, 202] {
+        orbEnabled.identifier = NSUserInterfaceItemIdentifier("orbEnabled")
+        row(218, "circle.circle.fill", .systemIndigo, "自动显示悬浮球",
+            NSTextField(labelWithString: "主窗口最小化、隐藏或关闭时自动显示。"),
+            orbEnabled, #selector(toggleOrb))
+        orbSize.identifier = NSUserInterfaceItemIdentifier("orbSize")
+        for (index, size) in orbSizes.enumerated() {
+            orbSize.setWidth(50, forSegment: index)
+            orbSize.setToolTip("直径 \(size) pt", forSegment: index)
+        }
+        row(152, "arrow.up.left.and.arrow.down.right", .systemTeal, "悬浮球大小",
+            orbSizeHint, orbSize, #selector(changeOrbSize))
+        let reset = NSButton(title: "恢复默认位置", target: self, action: #selector(resetOrbPosition))
+        reset.identifier = NSUserInterfaceItemIdentifier("orbResetPosition")
+        reset.setAccessibilityLabel(reset.title)
+        reset.bezelStyle = .rounded
+        reset.sizeToFit()
+        reset.setFrameOrigin(NSPoint(x: 412 - reset.frame.width, y: 93 - reset.frame.height / 2))
+        view.addSubview(reset)
+        let movementHint = NSTextField(labelWithString: "拖动调整位置，单击返回主窗口。")
+        movementHint.font = .systemFont(ofSize: 11.5)
+        movementHint.textColor = .secondaryLabelColor
+        movementHint.frame = NSRect(x: 67, y: 83, width: reset.frame.minX - 75, height: 19)
+        view.addSubview(movementHint)
+        for y in [120, 184, 332, 400] {
             let divider = NSBox()
             divider.boxType = .separator
             divider.frame = NSRect(x: 69, y: y, width: 344, height: 1)
@@ -104,6 +147,30 @@ final class Preferences: NSObject {
 
     @objc private func toggleChime() {
         defaults.set(chime.state == .on, forKey: "finishChime")
+    }
+
+    private func syncOrb() {
+        orbEnabled.state = defaults.bool(forKey: "orbEnabled") ? .on : .off
+        let index = orbSizes.firstIndex(of: defaults.integer(forKey: "orbSize")) ?? 1
+        orbSize.selectedSegment = index
+        orbSizeHint.stringValue = "直径 \(orbSizes[index]) pt"
+    }
+
+    @objc private func toggleOrb() {
+        defaults.set(orbEnabled.state == .on, forKey: "orbEnabled")
+        onOrbChange?(false)
+    }
+
+    @objc private func changeOrbSize() {
+        let index = orbSize.selectedSegment
+        guard orbSizes.indices.contains(index) else { return }
+        defaults.set(orbSizes[index], forKey: "orbSize")
+        syncOrb()
+        onOrbChange?(false)
+    }
+
+    @objc private func resetOrbPosition() {
+        onOrbChange?(true)
     }
 
     @objc private func toggleBanners() {

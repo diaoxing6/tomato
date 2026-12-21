@@ -176,8 +176,13 @@ h1 { font-size: 20px; font-weight: 650; line-height: 1.2; letter-spacing: .035em
 }
 .themes svg { width: 15px; height: 15px; }
 .header-buttons { display: flex; align-items: center; gap: clamp(10px, 1.6vw, 18px); }
-#openReviewBtn { border-radius: 30px; height: 39px; font-size: 13px; padding-inline: 14px; }
-#openReviewBtn svg { color: var(--accent); }
+#openReviewBtn, #showOrbBtn { border-radius: 30px; height: 39px; font-size: 13px; padding-inline: 14px; }
+#openReviewBtn svg, #showOrbBtn svg { color: var(--accent); }
+@media (max-width: 845px) {
+  .header-buttons { gap: 8px; }
+  #showOrbBtn { width: 39px; padding-inline: 0; }
+  #showOrbBtn span { display: none; }
+}
 #todayStats:hover { color: var(--accent); }
 .frame[hidden], #reviewPage[hidden], #reviewTimer[hidden] { display: none !important; }
 #toast { z-index: 30; }
