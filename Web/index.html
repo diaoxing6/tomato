@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' file:; form-action 'none'; base-uri 'none'">
+  <title>专注拾光</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body data-theme="midnight">
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M5.7 4.9a1.8 1.8 0 0 1 2.7-1.5l12 7.1a1.75 1.75 0 0 1 0 3l-12 7.1a1.8 1.8 0 0 1-2.7-1.5Z"/></symbol>
+      <symbol id="pause" viewBox="0 0 24 24"><path d="M7.5 5v14m9-14v14" stroke-width="4.5"/></symbol>
+      <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10" stroke-width="2.7"/></symbol>
+      <symbol id="trash" viewBox="0 0 24 24"><path d="M3.5 6.5h17M9 6.5V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2.5m-9.5 0 1.2 13A1.6 1.6 0 0 0 8.3 21h7.4a1.6 1.6 0 0 0 1.6-1.5l1.2-13M10 10.5l.4 6.5m3.6-6.5-.4 6.5"/></symbol>
+    </defs>
+  </svg>
+  <div class="frame">
+    <header>
+      <div class="brand">
+        <div class="logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6.8V12l3.7 2.2"/></svg>
+        </div>
+        <div>
+          <h1>专注拾光</h1>
+          <p id="liveClock">准备开始一段安静的专注时光</p>
+        </div>
+      </div>
+      <div class="themes" role="group" aria-label="主题切换">
+        <button type="button" data-theme-btn="midnight" aria-pressed="true">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20.6 14a9 9 0 1 1-10.7-10.7A8.1 8.1 0 0 0 20.6 14Z"/></svg>深夜
+        </button>
+        <button type="button" data-theme-btn="dawn" aria-pressed="false">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.2M12 20v2M2 12h2m16 0h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5"/></svg>晨曦
+        </button>
+        <button type="button" data-theme-btn="forest" aria-pressed="false">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6.3 17.6C1 8.1 12 6.3 19.8 3c1.1 10.1-2.2 18-11.5 15.4M3.3 21 14 10.5"/></svg>森语
+        </button>
+        <button type="button" data-theme-btn="sunset" aria-pressed="false">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 16h20M5 20h14M6.9 16a5.1 5.1 0 1 1 10.2 0M12 4v2.5M4.1 8.4l1.7 1.7M19.9 8.4l-1.7 1.7"/></svg>暮光
+        </button>
+      </div>
+    </header>
+    <main>
+      <section class="card timer" aria-label="番茄钟">
+        <div class="modes" role="group" aria-label="计时模式">
+          <button type="button" data-mode="focus" aria-pressed="true">深度专注</button>
+          <button type="button" data-mode="short" aria-pressed="false">短休息</button>
+          <button type="button" data-mode="long" aria-pressed="false">长休息</button>
+        </div>
+
+        <div class="dial">
+          <svg viewBox="0 0 220 220" aria-hidden="true">
+            <circle class="track" cx="110" cy="110" r="96"/>
+            <circle id="progressRing" cx="110" cy="110" r="96" stroke-dasharray="603.19" stroke-dashoffset="0"/>
+            <g id="ticks"></g>
+          </svg>
+          <div class="readout">
+            <span id="timerDisplay" role="timer">25:00</span>
+            <span id="timerStatus">准备专注</span>
+          </div>
+        </div>
+
+        <div class="target">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/></svg>
+          <span>当前目标</span><span id="activeTaskLabel">未选择具体任务</span>
+        </div>
+
+        <div class="actions">
+          <button type="button" id="toggleTimerBtn" class="primary">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><use id="toggleIcon" href="#play"/></svg><span id="toggleLabel">开始专注</span>
+          </button>
+          <button type="button" id="resetTimerBtn" class="secondary" aria-label="重置计时器">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3.5 4.5v5h5M4 9a8.5 8.5 0 1 1 .3 7"/></svg>重置
+          </button>
+          <button type="button" id="skipTimerBtn" class="secondary" aria-label="跳过当前阶段">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4.5 5v14l11-7zM19 5v14"/></svg>下一阶段
+          </button>
+        </div>
+
+        <div class="footer">
+          <div class="adjust" role="group" aria-label="时长微调">
+            <span>时长微调</span>
+            <button type="button" class="secondary" id="minusMinBtn" aria-label="减少五分钟">−5m</button>
+            <button type="button" class="secondary" id="plusMinBtn" aria-label="增加五分钟">+5m</button>
+          </div>
+          <div class="stats">
+            <span>今日完成 <strong id="completedCount">0</strong> 个番茄</span>
+            <span>累计 <strong id="totalMinutes">0</strong> 分钟</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card sounds" aria-labelledby="soundHeading">
+        <div class="section-head">
+          <h2 id="soundHeading">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10v4m4.5-8v12M12 3v18m4.5-13v8M21 10.5v3"/></svg>环境白噪音
+          </h2>
+          <button type="button" id="muteAllBtn" class="secondary">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3ZM16 10l5 5m0-5-5 5"/></svg>全部静音
+          </button>
+        </div>
+        <div id="soundControls">
+          <div class="sound rain">
+            <button type="button" data-sound="rain" aria-label="切换雨声" aria-pressed="false">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 14.5a4 4 0 0 1-.6-7.9A6.1 6.1 0 0 1 17 8a3.3 3.3 0 1 1 1 6.5M9 13.5l-1.5 3M13 14l-3.2 6.5m6.2-3-1.5 3"/></svg>
+            </button>
+            <div class="level">
+              <label for="rain">细雨落窗</label><span data-vol-label="rain">0%</span>
+              <input id="rain" type="range" min="0" max="100" value="0" data-sound-slider="rain" aria-label="细雨落窗音量">
+            </div>
+          </div>
+          <div class="sound wind">
+            <button type="button" data-sound="wind" aria-label="切换微风声" aria-pressed="false">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8h9A2.5 2.5 0 1 0 9.5 5M2 12h17a2.6 2.6 0 1 0-2.6-2.6M5 16h9a2.5 2.5 0 1 1-2.5 2.5"/></svg>
+            </button>
+            <div class="level">
+              <label for="wind">林间微风</label><span data-vol-label="wind">0%</span>
+              <input id="wind" type="range" min="0" max="100" value="0" data-sound-slider="wind" aria-label="林间微风音量">
+            </div>
+          </div>
+          <div class="sound brown">
+            <button type="button" data-sound="brown" aria-label="切换深海低频" aria-pressed="false">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 7q2.5-3 5 0t5 0 5 0 5 0M2 12q2.5-3 5 0t5 0 5 0 5 0M2 17q2.5-3 5 0t5 0 5 0 5 0"/></svg>
+            </button>
+            <div class="level">
+              <label for="brown">深海低频</label><span data-vol-label="brown">0%</span>
+              <input id="brown" type="range" min="0" max="100" value="0" data-sound-slider="brown" aria-label="深海低频音量">
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card tasks" aria-labelledby="taskHeading">
+        <div class="section-head">
+          <h2 id="taskHeading">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 6h11M10 12h11M10 18h11M2.5 5.5 4 7l2.7-3M2.5 11.5 4 13l2.7-3M2.5 17.5 4 19l2.7-3"/></svg>专注清单
+          </h2>
+          <span id="taskSummary" aria-live="polite">0 / 0 完成</span>
+        </div>
+        <form id="taskForm">
+          <input id="taskInput" type="text" placeholder="输入一个想完成的小目标…" maxlength="60" aria-label="新任务" autocomplete="off">
+          <button type="submit" class="primary">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>添加
+          </button>
+        </form>
+        <ul id="taskList"></ul>
+        <template id="taskTemplate">
+          <li class="task">
+            <button type="button" class="check" role="checkbox" aria-checked="false">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#check"/></svg>
+            </button>
+            <button type="button" class="task-title"></button>
+            <button type="button" class="delete" aria-label="删除任务" title="删除任务">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#trash"/></svg>
+            </button>
+          </li>
+        </template>
+      </section>
+    </main>
+  </div>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>
