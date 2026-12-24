@@ -1,9 +1,32 @@
 import Foundation
 import CoreGraphics
 
+enum OrbAction: Equatable {
+    case open, toggle, skip
+}
+
 /// Position relative to the *usable* screen, so a change in display scale, menu bar
 /// or Dock configuration never puts the timer out of reach.
 struct OrbLayout: Codable, Equatable {
+    /// Non-flipped, in the same 120-point coordinate space as OrbFace.
+    static let controls = CGRect(x: -32, y: -41, width: 64, height: 24)
+    static func hitRect(_ action: OrbAction, in bounds: CGRect) -> CGRect {
+        if action == .open { return bounds }
+        let scale = min(bounds.width, bounds.height) / 120
+        let width = max(28, controls.width / 2 * scale + 2)
+        let height = max(24, controls.height * scale + 4)
+        return CGRect(x: action == .toggle ? bounds.midX - width : bounds.midX,
+                      y: bounds.midY + controls.midY * scale - height / 2,
+                      width: width, height: height)
+    }
+    static func action(at point: CGPoint, in bounds: CGRect) -> OrbAction? {
+        let radius = min(bounds.width, bounds.height) / 2
+        let dx = point.x - bounds.midX, dy = point.y - bounds.midY
+        guard radius > 0, dx * dx + dy * dy <= radius * radius else { return nil }
+        if hitRect(.toggle, in: bounds).contains(point) { return .toggle }
+        if hitRect(.skip, in: bounds).contains(point) { return .skip }
+        return .open
+    }
     let screen: UInt32
     let x: CGFloat
     let y: CGFloat

@@ -14,7 +14,8 @@ enum OrbFace {
                    colors: colors as CFArray, locations: nil)!
     }
 
-    static func draw(in bounds: NSRect, state: TimerSnapshot, hovered: Bool) {
+    static func draw(in bounds: NSRect, state: TimerSnapshot, hovered: Bool,
+                     highlighted: OrbAction? = nil, pressed: OrbAction? = nil) {
         guard let g = NSGraphicsContext.current?.cgContext, !bounds.isEmpty else { return }
         g.saveGState()
         defer { g.restoreGState() }
@@ -27,10 +28,13 @@ enum OrbFace {
         let focus = state.mode == "focus"
         let paused = !state.isRunning && state.remainingSec < state.durationSec
         let fraction = min(1, max(0, CGFloat(state.remainingSec) / CGFloat(max(state.durationSec, 1))))
-        drawSurface(g, focus: focus, hovered: hovered)
-        drawRing(g, fraction: fraction, focus: focus, hovered: hovered)
-        g.translateBy(x: 0, y: -2)
+        drawSurface(g, focus: focus, hovered: hovered && pressed != .open)
+        drawRing(g, fraction: fraction, focus: focus, hovered: hovered && pressed != .open)
+        g.saveGState()
+        g.translateBy(x: 0, y: 8)
+        g.scaleBy(x: 0.86, y: 0.86)
         drawPhase(g, focus: focus)
+        g.restoreGState()
 
         let time = String(format: "%02d:%02d", state.remainingSec / 60, state.remainingSec % 60)
         let font = NSFont.monospacedDigitSystemFont(ofSize: 30, weight: .semibold)
@@ -38,17 +42,70 @@ enum OrbFace {
         let line = CTLineCreateWithAttributedString(digits)
         let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
         g.textMatrix = .identity
-        g.textPosition = CGPoint(x: -width / 2, y: -8 - font.capHeight / 2)
+        g.textPosition = CGPoint(x: -width / 2, y: -font.capHeight / 2)
         CTLineDraw(line, g)
 
-        if paused {
-            g.setLineWidth(3.6)
-            g.setStrokeColor(color(0xFFD18F))
-            for x in [-3.6, 3.6] {
-                g.move(to: CGPoint(x: x, y: -29))
-                g.addLine(to: CGPoint(x: x, y: -37))
+        drawControls(g, focus: focus, running: state.isRunning, paused: paused,
+                     highlighted: highlighted, pressed: pressed)
+    }
+
+    private static func drawControls(_ g: CGContext, focus: Bool, running: Bool, paused: Bool,
+                                     highlighted: OrbAction?, pressed: OrbAction?) {
+        let rect = OrbLayout.controls
+        let radius = rect.height / 2
+        let capsule = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        let (left, right) = rect.divided(atDistance: rect.width / 2, from: .minXEdge)
+        g.saveGState()
+        defer { g.restoreGState() }
+        g.addPath(capsule)
+        g.clip()
+        let tint = paused ? 0xFFCB7A : (focus ? 0x61CEFF : 0x62EFBD)
+        g.setFillColor(color(tint))
+        g.fill(left)
+        g.setFillColor(color(0xD5F6FF, 0.17))
+        g.fill(right)
+        if let action = pressed ?? highlighted, action != .open {
+            g.setFillColor(pressed != nil ? color(0x00142B, 0.26) : color(0xFFFFFF, 0.22))
+            g.fill(action == .toggle ? left : right)
+        }
+        g.addPath(capsule)
+        g.setStrokeColor(color(0xEDFCFF, 0.23))
+        g.setLineWidth(1.4)
+        g.strokePath()
+
+        for (action, half) in [(OrbAction.toggle, left), (OrbAction.skip, right)] {
+            g.saveGState()
+            // The rounded ends shift each half's optical centre slightly inwards.
+            let skip = action == .skip
+            g.translateBy(x: half.midX + (skip ? -1 : 1), y: half.midY)
+            if pressed == action { g.scaleBy(x: 0.87, y: 0.87) }
+            let ink = color(skip ? 0xF3FCFF : 0x09243B)
+            g.setFillColor(ink)
+            g.setStrokeColor(ink)
+            if running && !skip {
+                g.setLineWidth(3.6)
+                for x in [-3.4, 3.4] {
+                    g.move(to: CGPoint(x: x, y: -4.4))
+                    g.addLine(to: CGPoint(x: x, y: 4.4))
+                }
+                g.strokePath()
+            } else {
+                // A rounded triangle, followed by a separate end bar for the skip action.
+                let back: CGFloat = skip ? -5.5 : -3.8
+                g.setLineWidth(2)
+                g.move(to: CGPoint(x: back, y: -5.1))
+                g.addLine(to: CGPoint(x: skip ? 1.8 : 5, y: 0))
+                g.addLine(to: CGPoint(x: back, y: 5.1))
+                g.closePath()
+                g.drawPath(using: .fillStroke)
+                if skip {
+                    g.setLineWidth(2.6)
+                    g.move(to: CGPoint(x: 5.3, y: -4.8))
+                    g.addLine(to: CGPoint(x: 5.3, y: 4.8))
+                    g.strokePath()
+                }
             }
-            g.strokePath()
+            g.restoreGState()
         }
     }
 

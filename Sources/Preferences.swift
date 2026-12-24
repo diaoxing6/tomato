@@ -123,7 +123,7 @@ final class Preferences: NSObject {
         reset.sizeToFit()
         reset.setFrameOrigin(NSPoint(x: 412 - reset.frame.width, y: 93 - reset.frame.height / 2))
         view.addSubview(reset)
-        let movementHint = NSTextField(labelWithString: "拖动调整位置，单击返回主窗口。")
+        let movementHint = NSTextField(labelWithString: "底部控制计时，点时间返回，拖动移位。")
         movementHint.font = .systemFont(ofSize: 11.5)
         movementHint.textColor = .secondaryLabelColor
         movementHint.frame = NSRect(x: 67, y: 83, width: reset.frame.minX - 75, height: 19)

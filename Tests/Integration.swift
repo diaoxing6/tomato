@@ -43,6 +43,27 @@ extension AppDelegate {
                 try check(i >= 0, "菜单项 " + title)
                 bar.menu.performActionForItem(at: i)
             }
+            // Send the pointer sequence only to the test panel's hit-tested view.
+            @MainActor func orbClick(_ action: OrbAction, drag: NSPoint = .zero) throws {
+                let face = orb.face
+                face.layoutSubtreeIfNeeded()
+                let hit = OrbLayout.hitRect(action, in: face.bounds)
+                let local = NSPoint(x: hit.midX, y: hit.midY)
+                guard let panel = face.window, let receiver = face.hitTest(local),
+                      action == .open || receiver is NSButton else {
+                    throw NSError(domain: "找不到悬浮球按键 \(action)", code: 1)
+                }
+                let start = panel.convertPoint(toScreen: face.convert(local, to: nil))
+                let end = NSPoint(x: start.x + drag.x, y: start.y + drag.y)
+                @MainActor func event(_ type: NSEvent.EventType, at point: NSPoint) -> NSEvent {
+                    NSEvent.mouseEvent(with: type, location: panel.convertPoint(fromScreen: point),
+                        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+                }
+                receiver.mouseDown(with: event(.leftMouseDown, at: start))
+                if drag != .zero { receiver.mouseDragged(with: event(.leftMouseDragged, at: end)) }
+                receiver.mouseUp(with: event(.leftMouseUp, at: end))
+            }
             record("Starting integration checks")
             defer { NSApp.terminate(nil) }
             do {
@@ -70,6 +91,43 @@ extension AppDelegate {
                 try check(orb.face.window?.isKeyWindow == false && orb.face.window?.level == .floating,
                           "置顶且不抢键盘焦点")
                 let original = orb.frame
+                await delay(1.05)
+                try orbClick(.toggle)
+                let frozen = statusTime()
+                await delay(1.10)
+                try check(orb.isVisible && !mainWindow.isVisible && orb.face.snapshot?.paused == true
+                          && frozen == statusTime() && frozen == orb.face.snapshot?.displayTime
+                          && bar.toggle.title == "继续专注", "悬浮球暂停，菜单栏时间不变")
+                try orbClick(.toggle)
+                try check(bar.toggle.title == "暂停计时" && orb.face.snapshot?.isRunning == true, "悬浮球继续专注")
+                try orbClick(.skip)
+                try check(orb.face.snapshot?.mode == "short" && statusTime() == "05:00"
+                          && bar.toggle.title == "开始休息" && orb.face.snapshot?.completedSessions == 0
+                          && orb.face.snapshot?.totalFocusMinutes == 0, "悬浮球跳过专注，短休息待开始，不增加统计")
+                try orbClick(.toggle)
+                try check(orb.face.snapshot?.isRunning == true && bar.toggle.title == "暂停计时", "悬浮球开始休息")
+                await delay(1.09)
+                try orbClick(.toggle)
+                try check(orb.face.snapshot?.paused == true && bar.toggle.title == "继续休息", "悬浮球暂停休息")
+                try orbClick(.toggle)
+                try check(orb.face.snapshot?.isRunning == true, "悬浮球继续休息")
+                try orbClick(.skip)
+                try check(statusTime() == "25:00" && bar.toggle.title == "开始专注"
+                          && !mainWindow.isVisible && orb.isVisible, "从休息切回专注，保留悬浮球")
+                try orbClick(.toggle)
+                try check(orb.face.snapshot?.isRunning == true && orb.face.window?.isKeyWindow == false,
+                          "悬浮球开始专注，不抢焦点")
+                let divider = NSPoint(x: original.midX, y: original.midY + OrbLayout.controls.midY)
+                orb.face.begin(at: NSPoint(x: divider.x - 1, y: divider.y))
+                orb.face.end(at: NSPoint(x: divider.x + 1, y: divider.y))
+                try check(orb.face.snapshot?.mode == "focus" && orb.face.snapshot?.isRunning == true
+                          && !mainWindow.isVisible, "跨按键松手不触发动作")
+                try orbClick(.skip, drag: NSPoint(x: -32, y: 20))
+                try check(orb.frame == original.offsetBy(dx: -32, dy: 20)
+                          && orb.face.snapshot?.mode == "focus" && orb.isVisible, "拖动切换键不跳过")
+                try orbClick(.toggle, drag: NSPoint(x: 32, y: -20))
+                try check(orb.frame == original && orb.face.snapshot?.isRunning == true
+                          && !mainWindow.isVisible, "拖动暂停键不暂停")
                 let start = NSPoint(x: original.midX, y: original.midY)
                 let to = NSPoint(x: start.x - 146, y: start.y + 58)
                 orb.face.begin(at: start)
@@ -86,6 +144,10 @@ extension AppDelegate {
                 await delay(0.85)
                 try check(mainWindow.isMiniaturized && orb.isVisible && orb.frame == dropped, "最小化显示，位置恢复")
                 try check(orb.face.snapshot?.displayTime == statusTime(), "最小化悬浮球与菜单栏同步")
+                try orbClick(.toggle)
+                try check(mainWindow.isMiniaturized && orb.isVisible && orb.face.snapshot?.isRunning == false,
+                          "最小化时悬浮球可暂停")
+                try orbClick(.toggle)
                 _ = orb.face.accessibilityPerformPress()
                 await delay(0.85)
                 try check(!mainWindow.isMiniaturized && mainWindow.isVisible && !orb.isVisible, "从最小化状态恢复")
@@ -132,9 +194,9 @@ extension AppDelegate {
                 try check(NSApp.isHidden && hiddenTime != paused && bar.item.isVisible, "⌘H 隐藏后菜单栏 " + hiddenTime)
                 try check(orb.isVisible && orb.face.snapshot?.displayTime == hiddenTime, "⌘H 隐藏后悬浮球同步")
                 try check(orb.face.window?.occlusionState.contains(.visible) == true, "隐藏状态悬浮球实际可见")
-                try menuClick("暂停计时")
-                orb.face.begin(at: to)
-                orb.face.end(at: to)
+                try orbClick(.toggle)
+                try check(NSApp.isHidden && orb.isVisible && bar.toggle.title == "继续专注", "⌘H 隐藏时悬浮球可暂停")
+                try orbClick(.open)
                 await delay(0.35)
                 let afterHide = try await js(display)
                 try check(mainWindow.isVisible && afterHide == statusTime(), "取消隐藏后同步")
@@ -303,6 +365,13 @@ extension AppDelegate {
                             sizes.sendAction(sizes.action, to: sizes.target)
                             try check(orb.frame.width == CGFloat(diameter) && orb.face.bounds.width == CGFloat(diameter),
                                       "悬浮球大小 " + String(diameter))
+                            try orbClick(.toggle)
+                            try check(orb.face.snapshot?.isRunning == true, "开始键 " + String(diameter))
+                            try captureView(orb.face, "orb-" + String(diameter))
+                            let currentMode = orb.face.snapshot?.mode
+                            try orbClick(.skip)
+                            try check(orb.face.snapshot?.mode != currentMode && orb.face.snapshot?.isRunning == false
+                                      && orb.isVisible && !mainWindow.isVisible, "切换键 " + String(diameter))
                         }
                         restore.sendAction(restore.action, to: restore.target)
                         try check(orb.frame == original, "恢复初始位置")

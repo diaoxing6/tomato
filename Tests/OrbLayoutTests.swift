@@ -14,9 +14,10 @@ enum OrbLayoutTests {
         try testPersistenceAndScale()
         try testFallback()
         testEdges()
+        testControlTargets()
         testClickTolerance()
         testDragAcrossDisplays()
-        print("OrbLayout and OrbGesture: 7 test groups passed")
+        print("OrbLayout and OrbGesture: 8 test groups passed")
     }
 
     static func testDisplaySelection() {
@@ -101,6 +102,32 @@ enum OrbLayoutTests {
         precondition(padded == CGRect(x: -98, y: -98, width: 96, height: 96))
         let shrunk = OrbLayout.frame(saved: corner, display: small, size: 152)
         precondition(shrunk == CGRect(x: -100, y: -100, width: 100, height: 100))
+    }
+
+    static func testControlTargets() {
+        precondition(OrbLayout.action(at: .zero, in: .zero) == nil)
+        for size: CGFloat in [96, 120, 152] {
+            let bounds = CGRect(x: -18, y: 12, width: size, height: size)
+            let left = OrbLayout.hitRect(.toggle, in: bounds)
+            let right = OrbLayout.hitRect(.skip, in: bounds)
+            precondition(OrbLayout.hitRect(.open, in: bounds) == bounds)
+            precondition(left.maxX == bounds.midX && right.minX == bounds.midX)
+            precondition(left.size == right.size && left.minY == right.minY)
+            precondition(left.width >= 28 && left.height >= 24)
+            precondition(left.maxY < bounds.midY)
+
+            // Check the painted icon centers independently of the padded hit rectangles.
+            func action(_ x: CGFloat, _ y: CGFloat) -> OrbAction? {
+                let point = CGPoint(x: bounds.midX + x * size / 120, y: bounds.midY + y * size / 120)
+                return OrbLayout.action(at: point, in: bounds)
+            }
+            precondition(action(-16, -29) == .toggle && action(16, -29) == .skip)
+            precondition(action(-0.5, -29) == .toggle && action(0, -29) == .skip)
+            precondition(action(0, 0) == .open && action(0, 34) == .open)
+            precondition(action(-41, -29) == .open && action(41, -29) == .open)
+            precondition(action(-58, -29) == nil && action(58, -29) == nil)
+            precondition(action(50, 50) == nil && action(0, -61) == nil)
+        }
     }
 
     static func testClickTolerance() {

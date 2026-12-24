@@ -61,6 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             self.mainWindow.orderFrontRegardless()
             #endif
         }
+        orb.face.onToggle = { [weak self] in self?.toggleTimer() }
+        orb.face.onSkip = { [weak self] in self?.skipTimer() }
         preferences.onOrbChange = { [weak self] reset in
             guard let self else { return }
             self.orb.reposition(reset: reset)
