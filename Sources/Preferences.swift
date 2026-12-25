@@ -4,7 +4,18 @@ import UserNotifications
 
 @MainActor
 final class Preferences: NSObject {
-    var onOrbChange: ((_ resetPosition: Bool) -> Void)?
+    var onOrbVisibilityChange: (() -> Void)?
+    var onOrbLayoutChange: ((_ resetPosition: Bool) -> Void)?
+
+    // The main switch, both menus and Settings all edit this same preference.
+    var showsOrb: Bool {
+        get { defaults.bool(forKey: "orbEnabled") }
+        set {
+            defaults.set(newValue, forKey: "orbEnabled")
+            orbEnabled.state = newValue ? .on : .off
+            onOrbVisibilityChange?()
+        }
+    }
 
     private var window: NSWindow?
     private let chime = NSSwitch()
@@ -106,8 +117,8 @@ final class Preferences: NSObject {
         row(298, "power", .systemGreen, "登录时自动启动",
             loginHint, login, #selector(toggleLogin))
         orbEnabled.identifier = NSUserInterfaceItemIdentifier("orbEnabled")
-        row(218, "circle.circle.fill", .systemIndigo, "自动显示悬浮球",
-            NSTextField(labelWithString: "主窗口最小化、隐藏或关闭时自动显示。"),
+        row(218, "circle.circle.fill", .systemIndigo, "显示悬浮球",
+            NSTextField(labelWithString: "开启后始终置顶，关闭后最小化也不会显示。"),
             orbEnabled, #selector(toggleOrb))
         orbSize.identifier = NSUserInterfaceItemIdentifier("orbSize")
         for (index, size) in orbSizes.enumerated() {
@@ -150,15 +161,14 @@ final class Preferences: NSObject {
     }
 
     private func syncOrb() {
-        orbEnabled.state = defaults.bool(forKey: "orbEnabled") ? .on : .off
+        orbEnabled.state = showsOrb ? .on : .off
         let index = orbSizes.firstIndex(of: defaults.integer(forKey: "orbSize")) ?? 1
         orbSize.selectedSegment = index
         orbSizeHint.stringValue = "直径 \(orbSizes[index]) pt"
     }
 
     @objc private func toggleOrb() {
-        defaults.set(orbEnabled.state == .on, forKey: "orbEnabled")
-        onOrbChange?(false)
+        showsOrb = orbEnabled.state == .on
     }
 
     @objc private func changeOrbSize() {
@@ -166,11 +176,11 @@ final class Preferences: NSObject {
         guard orbSizes.indices.contains(index) else { return }
         defaults.set(orbSizes[index], forKey: "orbSize")
         syncOrb()
-        onOrbChange?(false)
+        onOrbLayoutChange?(false)
     }
 
     @objc private func resetOrbPosition() {
-        onOrbChange?(true)
+        onOrbLayoutChange?(true)
     }
 
     @objc private func toggleBanners() {

@@ -27,14 +27,13 @@
         </div>
         <div>
           <h1>专注拾光</h1>
-          <p id="liveClock">准备开始一段安静的专注时光</p>
+          <p id="liveClock"><span id="clockTime"></span><span class="clock-motto"> · 保持节奏，从容专注</span></p>
         </div>
       </div>
       <div class="header-buttons">
-        <button id="showOrbBtn" class="secondary" type="button" title="切换为悬浮球（⌘3）" aria-label="切换为悬浮球">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="5" fill="currentColor" stroke="none"/>
-          </svg><span>悬浮球</span>
+        <button id="showOrbBtn" class="secondary" type="button" role="switch" aria-checked="false"
+                aria-keyshortcuts="Meta+3" disabled>
+          悬浮球<span class="orb-track" aria-hidden="true"></span>
         </button>
         <button id="openReviewBtn" class="secondary" type="button" title="每日回顾（⌘2）">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20.5h18M5.5 16.5V10m6.5 6.5v-13m6.5 13V7" stroke-width="2.1"/></svg>每日回顾

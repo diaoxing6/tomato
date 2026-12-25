@@ -79,6 +79,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let menu = NSMenu(title: "专注拾光")
     let toggle = NSMenuItem()
+    let orbItem = NSMenuItem()
     private let header = TimerHeader()
     private var last: TimerSnapshot?
     var onOpen: (() -> Void)?
@@ -106,6 +107,10 @@ final class MenuBar: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         add("打开主窗口", "macwindow", #selector(AppDelegate.showTimer))
         add("每日回顾", "chart.bar", #selector(AppDelegate.openReview), "2")
+        orbItem.target = target
+        orbItem.action = #selector(AppDelegate.toggleOrb)
+        orbItem.image = Self.icon("circle.circle")
+        menu.addItem(orbItem)
         add("设置…", "gearshape", #selector(AppDelegate.showPreferences), ",")
         menu.addItem(.separator())
         add("退出专注拾光", "power", #selector(AppDelegate.quitApp), "q")

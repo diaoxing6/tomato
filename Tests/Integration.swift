@@ -24,8 +24,9 @@ extension AppDelegate {
                 let v = try await web.evaluateJavaScript(command)
                 return v as? String ?? ""
             }
-            @MainActor func capture(_ name: String) async throws {
+            @MainActor func capture(_ name: String, headerOnly: Bool = false) async throws {
                 let config = WKSnapshotConfiguration()
+                if headerOnly { config.rect = NSRect(x: 0, y: 0, width: web.bounds.width, height: 82) }
                 config.snapshotWidth = NSNumber(value: Double(web.bounds.width / (mainWindow.backingScaleFactor)))
                 let image = try await web.takeSnapshot(configuration: config)
                 let data = NSBitmapImageRep(data: image.tiffRepresentation!)!.representation(using: .png, properties: [:])!
@@ -42,6 +43,21 @@ extension AppDelegate {
                 let i = bar.menu.indexOfItem(withTitle: title)
                 try check(i >= 0, "菜单项 " + title)
                 bar.menu.performActionForItem(at: i)
+            }
+            @MainActor func clickOrbSwitch() async throws {
+                _ = try await js("document.querySelector('#showOrbBtn').click(); 'ok'")
+                await delay(0.24)
+            }
+            @MainActor func checkOrbSwitch(_ enabled: Bool, _ title: String) async throws {
+                let value = try await js("""
+                    document.querySelector('#showOrbBtn[role=switch]:enabled')?.getAttribute('aria-checked')
+                    """)
+                let command = enabled ? "关闭悬浮球" : "开启悬浮球"
+                let shortcut = NSApp.windowsMenu?.item(withTitle: command)
+                try check(value == String(enabled) && preferences.showsOrb == enabled
+                          && orb.isVisible == enabled && bar.orbItem.title == command
+                          && shortcut?.keyEquivalent == "3" && shortcut?.keyEquivalentModifierMask == .command,
+                          title)
             }
             // Send the pointer sequence only to the test panel's hit-tested view.
             @MainActor func orbClick(_ action: OrbAction, drag: NSPoint = .zero) throws {
@@ -73,20 +89,70 @@ extension AppDelegate {
                 }
                 await delay(0.35)
                 record("Page \(web.url?.path ?? "nil"), frame \(web.bounds), status frame \(String(describing:bar.item.button?.window?.frame))")
-                try await capture("main")
                 let display = "document.getElementById('timerDisplay').textContent"
                 let initial = try await js(display)
                 try check(initial == "25:00" && statusTime() == initial && bar.item.isVisible, "菜单栏和主窗口一致 " + initial)
                 try check(bar.item.button?.window != nil, "菜单栏按钮已附加")
+                if let index = CommandLine.arguments.firstIndex(of: "--check-saved-orb") {
+                    let expected = CommandLine.arguments.dropFirst(index + 1).first
+                    try check(expected == "on" || expected == "off", "检查保存的 on 或 off 偏好")
+                    let enabled = expected == "on"
+                    try await checkOrbSwitch(enabled, "重启后恢复开关 \(enabled)")
+                    try check(mainWindow.isVisible, "重启后主窗口正常显示")
+                    if enabled {
+                        try await clickOrbSwitch()
+                        try await checkOrbSwitch(false, "关闭并保存开关")
+                    }
+                    record("ALL PASSED")
+                    return
+                }
+                try await checkOrbSwitch(false, "未设置时悬浮球默认关闭")
+                try await capture("main")
+                try await capture("header-off", headerOnly: true)
+                try await clickOrbSwitch()
+                try await checkOrbSwitch(true, "从主界面开启，设置与两处菜单同步")
+                try check(mainWindow.isVisible && !mainWindow.isMiniaturized && orb.frame.width == 120,
+                          "主窗口与标准悬浮球同时显示")
+                try await capture("main-enabled")
+                try await capture("header-on", headerOnly: true)
                 _ = try await js("document.getElementById('toggleTimerBtn').click(); 'ok'")
                 await delay(0.22)
-                try check(bar.toggle.title == "暂停计时", "从网页开始")
+                try check(bar.toggle.title == "暂停计时" && orb.face.snapshot?.isRunning == true, "从网页开始，悬浮球同步")
                 let quiet = CommandLine.arguments.contains("--quiet")
                 let priorTime = statusTime()
-                try check(!orb.isVisible, "主窗口前台无悬浮球")
-                _ = try await js("document.querySelector('#showOrbBtn').click(); 'ok'")
-                await delay(0.25)
-                try check(!mainWindow.isVisible && orb.isVisible && orb.frame.width == 120, "手动切换到标准悬浮球")
+                try await clickOrbSwitch()
+                try await checkOrbSwitch(false, "主界面关闭悬浮球")
+                try check(mainWindow.isVisible && bar.toggle.title == "暂停计时", "关球不影响窗口和计时")
+                mainWindow.miniaturize(nil)
+                await delay(1.15)
+                try check(mainWindow.isMiniaturized && !orb.isVisible && statusTime() != priorTime,
+                          "关球后最小化不再弹出，时间继续走")
+                showMainWindow()
+                await delay(0.85)
+                try await checkOrbSwitch(false, "还原主窗口保持关闭")
+                NSApp.hide(nil)
+                await delay(0.55)
+                try check(NSApp.isHidden && !orb.isVisible, "关球后 ⌘H 隐藏不弹出")
+                try menuClick("开启悬浮球")
+                await delay(0.2)
+                try check(NSApp.isHidden && orb.isVisible && orb.face.window?.occlusionState.contains(.visible) == true,
+                          "⌘H 隐藏时单独开启悬浮球")
+                try menuClick("关闭悬浮球")
+                try check(NSApp.isHidden && !orb.isVisible, "⌘H 隐藏时单独关闭悬浮球")
+                showMainWindow()
+                await delay(0.35)
+                mainWindow.performClose(nil)
+                await delay(0.2)
+                try check(!mainWindow.isVisible && !orb.isVisible, "关球后关闭主窗口不弹出")
+                try menuClick("开启悬浮球")
+                try check(!mainWindow.isVisible && orb.isVisible, "从菜单栏开启不弹出主窗口")
+                try menuClick("关闭悬浮球")
+                try check(!mainWindow.isVisible && !orb.isVisible, "从菜单栏关闭不弹出主窗口")
+                showMainWindow()
+                await delay(0.3)
+                try await checkOrbSwitch(false, "重开窗口后同步菜单栏选择")
+                try await clickOrbSwitch()
+                try await checkOrbSwitch(true, "计时中打开悬浮球")
                 try captureView(orb.face, "orb-focus")
                 try check(orb.face.window?.isKeyWindow == false && orb.face.window?.level == .floating,
                           "置顶且不抢键盘焦点")
@@ -95,11 +161,13 @@ extension AppDelegate {
                 try orbClick(.toggle)
                 let frozen = statusTime()
                 await delay(1.10)
-                try check(orb.isVisible && !mainWindow.isVisible && orb.face.snapshot?.paused == true
+                let frozenWeb = try await js(display)
+                try check(orb.isVisible && mainWindow.isVisible && orb.face.snapshot?.paused == true
                           && frozen == statusTime() && frozen == orb.face.snapshot?.displayTime
-                          && bar.toggle.title == "继续专注", "悬浮球暂停，菜单栏时间不变")
+                          && frozenWeb == frozen && bar.toggle.title == "继续专注", "悬浮球暂停，主窗口和菜单栏同步")
                 try orbClick(.toggle)
                 try check(bar.toggle.title == "暂停计时" && orb.face.snapshot?.isRunning == true, "悬浮球继续专注")
+                mainWindow.performClose(nil)
                 try orbClick(.skip)
                 try check(orb.face.snapshot?.mode == "short" && statusTime() == "05:00"
                           && bar.toggle.title == "开始休息" && orb.face.snapshot?.completedSessions == 0
@@ -139,7 +207,10 @@ extension AppDelegate {
                 orb.face.begin(at: to)
                 orb.face.end(at: NSPoint(x: to.x + 1, y: to.y - 1))
                 await delay(0.2)
-                try check(!orb.isVisible && mainWindow.isVisible, "单击小球返回")
+                try check(orb.isVisible && mainWindow.isVisible && orb.frame == dropped, "单击小球返回且保留悬浮球")
+                try await clickOrbSwitch()
+                try await clickOrbSwitch()
+                try check(orb.isVisible && orb.frame == dropped && mainWindow.isVisible, "重新开启保留拖动位置")
                 mainWindow.miniaturize(nil)
                 await delay(0.85)
                 try check(mainWindow.isMiniaturized && orb.isVisible && orb.frame == dropped, "最小化显示，位置恢复")
@@ -150,7 +221,7 @@ extension AppDelegate {
                 try orbClick(.toggle)
                 _ = orb.face.accessibilityPerformPress()
                 await delay(0.85)
-                try check(!mainWindow.isMiniaturized && mainWindow.isVisible && !orb.isVisible, "从最小化状态恢复")
+                try check(!mainWindow.isMiniaturized && mainWindow.isVisible && orb.isVisible, "从最小化状态恢复后仍显示")
                 if !quiet {
                     let closeMenu = Timer(timeInterval: 1.35, repeats: false) { [weak self] _ in
                         MainActor.assumeIsolated {
@@ -168,7 +239,7 @@ extension AppDelegate {
                 _ = try await js("document.querySelector('#openReviewBtn').click(); 'ok'")
                 await delay(0.33)
                 let inline = try await js("document.querySelector('#reviewTimer').textContent")
-                try check(inline.contains(statusTime()), "回顾时计时正常 " + inline)
+                try check(orb.isVisible && inline.contains(statusTime()), "回顾时悬浮球正常显示 " + inline)
                 try await capture("running-review")
                 _ = try await js("document.querySelector('.review-back').click();'ok'")
                 await delay(0.12)
@@ -186,7 +257,7 @@ extension AppDelegate {
                 try menuClick("打开主窗口")
                 await delay(0.35)
                 let text = try await js(display)
-                try check(mainWindow.isVisible && text == paused, "重开后时间同步 " + text)
+                try check(mainWindow.isVisible && orb.isVisible && text == paused, "重开后时间同步 " + text)
                 try menuClick("继续专注")
                 NSApp.hide(nil)
                 await delay(1.45)
@@ -199,17 +270,14 @@ extension AppDelegate {
                 try orbClick(.open)
                 await delay(0.35)
                 let afterHide = try await js(display)
-                try check(mainWindow.isVisible && afterHide == statusTime(), "取消隐藏后同步")
+                try check(mainWindow.isVisible && orb.isVisible && afterHide == statusTime(), "取消隐藏后同步")
                 try menuClick("重置计时")
                 try menuClick("下一阶段")
                 await delay(0.2)
                 let next = try await js(display)
                 try check(next == "05:00" && next == statusTime(), "跳过专注")
-                showOrb()
-                await delay(0.2)
-                try check(orb.isVisible && orb.face.snapshot?.mode == "short", "放松图标与倒计时")
+                try check(mainWindow.isVisible && orb.isVisible && orb.face.snapshot?.mode == "short", "放松图标与倒计时")
                 try captureView(orb.face, "orb-break")
-                showTimer()
                 _ = try await js("document.querySelector('[data-mode=long]').click();'ok'")
                 await delay(0.18)
                 try check(statusTime() == "15:00", "长休息")
@@ -339,7 +407,14 @@ extension AppDelegate {
                     [innerWidth, innerHeight, document.body.scrollWidth, document.body.scrollHeight,
                     document.querySelector('#taskList').clientHeight,document.querySelector('#taskList').scrollHeight].join(',')
                     """)
-                record("布局 " + fit)
+                let switchVisible = try await js("""
+                    String(document.querySelector('#showOrbBtn').innerText.includes('悬浮球')
+                           && document.querySelector('.orb-track').getBoundingClientRect().width >= 30
+                           && document.querySelector('.brand').getBoundingClientRect().right
+                              < document.querySelector('#showOrbBtn').getBoundingClientRect().left)
+                    """)
+                try check(fit.hasPrefix("760,565,760,") && switchVisible == "true", "小窗口保留文字与开关 " + fit)
+                try await checkOrbSwitch(true, "浅色主题保留开关状态")
                 _ = try await js("document.querySelector('#openReviewBtn').click();'ok'")
                 await delay(0.25)
                 let noHorizontalScroll = try await js("""
@@ -359,7 +434,7 @@ extension AppDelegate {
                         let sizes = controls.first { $0.identifier?.rawValue == "orbSize" } as! NSSegmentedControl
                         let restore = controls.first { $0.identifier?.rawValue == "orbResetPosition" } as! NSButton
                         mainWindow.performClose(nil)
-                        try check(orb.isVisible, "默认开启")
+                        try check(orb.isVisible && enabled.state == .on, "设置开关与主界面一致")
                         for (i, diameter) in [96, 152, 120].enumerated() {
                             sizes.selectedSegment = [0, 2, 1][i]
                             sizes.sendAction(sizes.action, to: sizes.target)
@@ -377,18 +452,31 @@ extension AppDelegate {
                         try check(orb.frame == original, "恢复初始位置")
                         enabled.state = .off
                         enabled.sendAction(enabled.action, to: enabled.target)
-                        try check(!orb.isVisible, "关闭自动显示")
-                        showOrb()
-                        try check(orb.isVisible, "手动切换独立于自动开关")
+                        try check(!orb.isVisible && !mainWindow.isVisible, "主窗口关闭时通过设置关球")
                         showTimer()
                         await delay(0.2)
                         let isTimer = try await js("String(document.querySelector('#reviewPage').hidden)")
-                        try check(isTimer == "true", "从每日回顾切换为悬浮球后返回计时器")
-                        mainWindow.performClose(nil)
-                        try check(!orb.isVisible, "自动开关持续生效")
+                        try check(isTimer == "true", "从每日回顾返回计时器")
+                        try await checkOrbSwitch(false, "主窗口重开后同步设置选择")
                         enabled.state = .on
                         enabled.sendAction(enabled.action, to: enabled.target)
-                        try check(orb.isVisible, "重新开启自动显示")
+                        await delay(0.2)
+                        try await checkOrbSwitch(true, "设置开启时主界面同步")
+                        try await clickOrbSwitch()
+                        try await checkOrbSwitch(false, "主界面再次关闭")
+                        try check(enabled.state == .off, "设置窗口同步关闭")
+                        let windowMenu = NSApp.windowsMenu!
+                        let index = windowMenu.indexOfItem(withTitle: "开启悬浮球")
+                        windowMenu.performActionForItem(at: index)
+                        await delay(0.24)
+                        try await checkOrbSwitch(true, "⌘3 对应的窗口菜单命令开启")
+                        try check(enabled.state == .on && mainWindow.isVisible, "快捷键同步设置，保留主窗口")
+                        windowMenu.performActionForItem(at: index)
+                        await delay(0.24)
+                        try await checkOrbSwitch(false, "再次执行 ⌘3 对应命令关闭")
+                        try menuClick("开启悬浮球")
+                        await delay(0.2)
+                        try await checkOrbSwitch(true, "菜单栏开启，主界面同步")
                         prefs.close()
                     } else { try check(false, "设置窗口") }
                 }

@@ -45,7 +45,14 @@
     }
   }
   function requestReview() { send('review'); }
-  byId('showOrbBtn').addEventListener('click', () => send('orb'));
+  const orbSwitch = byId('showOrbBtn');
+  orbSwitch.addEventListener('click', () => send('toggleOrb'));
+  function updateOrbSwitch(enabled) {
+    if (!orbSwitch.disabled && orbSwitch.getAttribute('aria-checked') === String(enabled)) return;
+    orbSwitch.setAttribute('aria-checked', String(enabled));
+    orbSwitch.title = enabled ? '关闭悬浮球（⌘3）' : '开启悬浮球并始终置顶（⌘3）';
+    orbSwitch.disabled = false;
+  }
   byId('openReviewBtn').addEventListener('click', requestReview);
   byId('todayStats').addEventListener('click', requestReview);
   window.saveReviewNote = (day, text) => send('note', { day, text });
@@ -122,8 +129,8 @@
   function updateClock() {
     const now = new Date();
     const time = pad(now.getHours()) + ':' + pad(now.getMinutes());
-    const text = '本地时间 ' + time + ' · 保持节奏，从容专注';
-    if (byId('liveClock').textContent !== text) byId('liveClock').textContent = text;
+    const text = '本地时间 ' + time;
+    if (byId('clockTime').textContent !== text) byId('clockTime').textContent = text;
   }
 
   function drawDial() {
@@ -139,6 +146,7 @@
   }
 
   window.receiveTimer = s => {
+    updateOrbSwitch(s.orbEnabled);
     const remaining = Math.max(0, s.remainingSec);
     const ratio = s.durationSec > 0 ? Math.min(remaining / s.durationSec, 1) : 0;
     const paused = !s.isRunning && remaining < s.durationSec;

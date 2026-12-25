@@ -37,13 +37,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private(set) var web: WKWebView!
     private(set) var bar: MenuBar!
     private(set) var orb: FloatingOrb!
-    private var explicitOrb = false
+    private let orbWindowItem = NSMenuItem()
     private var mainScreen: NSScreen?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        UserDefaults.standard.register(defaults: ["finishChime": true, "orbEnabled": true, "orbSize": 120])
+        UserDefaults.standard.register(defaults: ["finishChime": true, "orbEnabled": false, "orbSize": 120])
         #if INTEGRATION
-        for key in ["orbEnabled", "orbSize", "orbPosition-v1"] { UserDefaults.standard.removeObject(forKey: key) }
+        if !CommandLine.arguments.contains("--check-saved-orb") {
+            for key in ["orbEnabled", "orbSize", "orbPosition-v1"] { UserDefaults.standard.removeObject(forKey: key) }
+        }
         #endif
         #if !INTEGRATION
         UNUserNotificationCenter.current().delegate = self
@@ -63,11 +65,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
         orb.face.onToggle = { [weak self] in self?.toggleTimer() }
         orb.face.onSkip = { [weak self] in self?.skipTimer() }
-        preferences.onOrbChange = { [weak self] reset in
-            guard let self else { return }
-            self.orb.reposition(reset: reset)
-            self.syncOrb(self.engine.snapshot(now: Date()))
-        }
+        preferences.onOrbVisibilityChange = { [weak self] in self?.refresh(force: true) }
+        preferences.onOrbLayoutChange = { [weak self] reset in self?.orb.reposition(reset: reset) }
         launchComplete = true
         let local = NotificationCenter.default
         local.addObserver(self, selector: #selector(screensChanged),
@@ -123,19 +122,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
     private func syncOrb(_ state: TimerSnapshot) {
         guard launchComplete else { return }
-        let compact = mainWindow.isMiniaturized || NSApp.isHidden || !mainWindow.isVisible
-        if !compact { explicitOrb = false }
-        if compact && (explicitOrb || UserDefaults.standard.bool(forKey: "orbEnabled")) {
+        let enabled = preferences.showsOrb
+        let title = enabled ? "关闭悬浮球" : "开启悬浮球"
+        if orbWindowItem.title != title {
+            orbWindowItem.title = title
+            bar.orbItem.title = title
+        }
+        if enabled {
             orb.show(state, on: mainScreen)
         } else {
             orb.dismiss()
         }
     }
-    @objc func showOrb() {
+    @objc func toggleOrb() {
         guard launchComplete else { return }
-        explicitOrb = true
-        if !mainWindow.isMiniaturized { mainWindow.orderOut(nil) }
-        refresh(force: true)
+        preferences.showsOrb.toggle()
     }
     @objc private func timeChanged() {
         reviewDirty = true
@@ -246,8 +247,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         guard message.webView === web, message.frameInfo.isMainFrame,
               let payload = message.body as? [String: Any], let action = payload["action"] as? String else { return }
         switch action {
-        case "orb":
-            showOrb()
+        case "toggleOrb":
+            toggleOrb()
         case "ready":
             webReady = true
             refresh(force: true)
@@ -325,6 +326,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
               var data = try? JSONSerialization.jsonObject(with: encoded) as? [String: Any] else { return }
         data["message"] = notice
         data["focusTitle"] = engine.currentFocusTitle()
+        data["orbEnabled"] = preferences.showsOrb
         web.callAsyncJavaScript("window.receiveTimer(state)", arguments: ["state": data],
                                in: nil, in: .page, completionHandler: nil)
     }
@@ -392,8 +394,6 @@ extension AppDelegate {
     }
     @objc func showMainWindow() {
         guard let mainWindow else { return }
-        explicitOrb = false
-        orb?.dismiss()
         #if INTEGRATION
         if CommandLine.arguments.contains("--quiet") {
             if NSApp.isHidden { NSApp.unhideWithoutActivation() }
@@ -481,7 +481,11 @@ extension AppDelegate {
         group(window)
         entry(window, "打开主窗口", #selector(showTimer), "1", target: self)
         entry(window, "每日回顾", #selector(openReview), "2", target: self)
-        entry(window, "切换为悬浮球", #selector(showOrb), "3", target: self)
+        orbWindowItem.target = self
+        orbWindowItem.action = #selector(toggleOrb)
+        orbWindowItem.keyEquivalent = "3"
+        orbWindowItem.keyEquivalentModifierMask = .command
+        window.addItem(orbWindowItem)
         entry(window, "最小化", #selector(NSWindow.performMiniaturize(_:)), "m")
         entry(window, "关闭窗口", #selector(NSWindow.performClose(_:)), "w")
         NSApp.mainMenu = root

@@ -177,11 +177,39 @@ h1 { font-size: 20px; font-weight: 650; line-height: 1.2; letter-spacing: .035em
 .themes svg { width: 15px; height: 15px; }
 .header-buttons { display: flex; align-items: center; gap: clamp(10px, 1.6vw, 18px); }
 #openReviewBtn, #showOrbBtn { border-radius: 30px; height: 39px; font-size: 13px; padding-inline: 14px; }
-#openReviewBtn svg, #showOrbBtn svg { color: var(--accent); }
-@media (max-width: 845px) {
+#openReviewBtn svg { color: var(--accent); }
+#showOrbBtn {
+  gap: 9px;
+  padding-right: 11px;
+  transition-property: background-color, transform;
+}
+.orb-track {
+  display: flex;
+  align-items: center;
+  width: 32px;
+  height: 19px;
+  padding: 2.5px;
+  border-radius: 16px;
+  background: var(--line);
+}
+.orb-track::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 12 36 / 26%);
+}
+#showOrbBtn[aria-checked="true"] .orb-track { background: var(--action); }
+#showOrbBtn[aria-checked="true"] .orb-track::before { transform: translateX(13px); }
+@media (prefers-reduced-motion: no-preference) {
+  /* Apply menu and startup changes immediately, even if WebKit has paused animations. */
+  #showOrbBtn:is(:hover, :focus-visible) .orb-track { transition: background-color .16s; }
+  #showOrbBtn:is(:hover, :focus-visible) .orb-track::before { transition: transform .16s ease-out; }
+}
+@media (max-width: 865px) {
   .header-buttons { gap: 8px; }
-  #showOrbBtn { width: 39px; padding-inline: 0; }
-  #showOrbBtn span { display: none; }
+  .clock-motto { display: none; }
 }
 #todayStats:hover { color: var(--accent); }
 .frame[hidden], #reviewPage[hidden], #reviewTimer[hidden] { display: none !important; }
